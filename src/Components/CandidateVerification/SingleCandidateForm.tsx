@@ -31,6 +31,7 @@ export interface SingleCandidateFormProps {
   dynamicFields: DynamicField[]
   contributorColName: string | null
   singleForm: { [k: string]: string }
+  validationErrors: Record<string, string>
   onFieldChange: (col: string, val: string) => void
   remarks: string
   onRemarksChange: (val: string) => void
@@ -56,6 +57,7 @@ export const SingleCandidateForm: React.FC<SingleCandidateFormProps> = ({
   dynamicFields,
   contributorColName,
   singleForm,
+  validationErrors,
   onFieldChange,
   remarks,
   onRemarksChange,
@@ -146,9 +148,9 @@ export const SingleCandidateForm: React.FC<SingleCandidateFormProps> = ({
             htmlFor={`dynamic_col_${col}`}
           >
             {labelFormatted}
-            {isEmployeeId && <span className="text-rose-500 ml-1 font-black">*</span>}
+            <span className="text-rose-500 ml-1 font-black">*</span>
           </label>
-          {isEmployeeId && (
+          {(
             <span className="text-[10px] font-bold text-rose-600 bg-rose-50 px-2 py-0.5 rounded-md border border-rose-100">
               Required
             </span>
@@ -177,16 +179,22 @@ export const SingleCandidateForm: React.FC<SingleCandidateFormProps> = ({
           {isRemarks ? (
             <textarea
               id={`dynamic_col_${col}`}
-              className="w-full pl-10 pr-4 py-3.5 rounded-2xl border-2 border-slate-200/90 bg-white focus:ring-4 focus:ring-teal-500/15 focus:border-[#0680A6] text-sm font-bold text-slate-900 shadow-2xs outline-none transition-all placeholder:text-slate-400 placeholder:font-normal hover:border-teal-300 min-h-[88px] resize-y"
+              className={`w-full pl-10 pr-4 py-3.5 rounded-2xl border-2 bg-white focus:ring-4 focus:ring-teal-500/15 focus:border-[#0680A6] text-sm font-bold text-slate-900 shadow-2xs outline-none transition-all placeholder:text-slate-400 placeholder:font-normal hover:border-teal-300 min-h-[88px] resize-y ${
+                validationErrors[col] ? 'border-rose-400' : 'border-slate-200/90'
+              }`}
               value={singleForm[col] ?? ''}
               onChange={(e) => onFieldChange(col, e.target.value)}
-              placeholder={`Enter ${labelFormatted.toLowerCase()} (optional)`}
+              placeholder={`Enter ${labelFormatted.toLowerCase()} `}
               autoComplete="off"
+              required
+              aria-invalid={Boolean(validationErrors[col])}
             />
           ) : (
             <input
               id={`dynamic_col_${col}`}
-              className="w-full pl-10 pr-4 py-3.5 rounded-2xl border-2 border-slate-200/90 bg-white focus:ring-4 focus:ring-teal-500/15 focus:border-[#0680A6] text-sm font-bold text-slate-900 shadow-2xs outline-none transition-all placeholder:text-slate-400 placeholder:font-normal hover:border-teal-300"
+              className={`w-full pl-10 pr-4 py-3.5 rounded-2xl border-2 bg-white focus:ring-4 focus:ring-teal-500/15 focus:border-[#0680A6] text-sm font-bold text-slate-900 shadow-2xs outline-none transition-all placeholder:text-slate-400 placeholder:font-normal hover:border-teal-300 ${
+                validationErrors[col] ? 'border-rose-400' : 'border-slate-200/90'
+              }`}
               value={singleForm[col] ?? ''}
               onChange={(e) => {
                 let val = e.target.value
@@ -195,7 +203,7 @@ export const SingleCandidateForm: React.FC<SingleCandidateFormProps> = ({
                 }
                 onFieldChange(col, val)
               }}
-              required={isEmployeeId}
+              required
               type={isPhone ? 'tel' : fieldType}
               maxLength={isPhone ? 10 : undefined}
               step={isAmount ? '0.01' : undefined}
@@ -203,12 +211,18 @@ export const SingleCandidateForm: React.FC<SingleCandidateFormProps> = ({
               placeholder={
                 isPhone
                   ? 'Enter 10-digit mobile number'
-                  : `Enter ${labelFormatted.toLowerCase()}${!isEmployeeId ? ' (optional)' : ''}`
+                  : `Enter ${labelFormatted.toLowerCase()}${!isEmployeeId ? ' ' : ''}`
               }
               autoComplete="off"
+              aria-invalid={Boolean(validationErrors[col])}
             />
           )}
         </div>
+        {validationErrors[col] && (
+          <p className="mt-1 text-[11px] font-semibold text-rose-600" role="alert">
+            {validationErrors[col]}
+          </p>
+        )}
         {isSalary && (
           <p className="text-[10px] text-slate-500 mt-1 pl-1 font-medium flex items-center gap-1">
             <Info className="w-3 h-3 text-[#0680A6] shrink-0" />
@@ -272,7 +286,7 @@ export const SingleCandidateForm: React.FC<SingleCandidateFormProps> = ({
       </div>
 
       {/* Single Candidate Dynamic Form */}
-      <form onSubmit={onSubmit} className="space-y-8 relative z-10">
+      <form onSubmit={onSubmit} noValidate className="space-y-8 relative z-10">
         {/* Section 1: Candidate Personal Profile */}
         {personalFields.length > 0 && (
           <div className="p-6 rounded-3xl bg-slate-50/70 border border-slate-200/90 space-y-4 shadow-2xs">
@@ -338,167 +352,7 @@ export const SingleCandidateForm: React.FC<SingleCandidateFormProps> = ({
             </div>
           </div>
         )}
-
-        {/* Section: Documents & Letter of Authorization (LOA) */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-2 gap-5">
-          {/* LOA Upload Card (Optional) */}
-          <div className={`p-6 rounded-3xl border transition-all ${
-            documentError
-              ? 'bg-rose-50/70 border-rose-300 ring-2 ring-rose-400/20 shadow-xs'
-              : 'bg-slate-50/70 border-slate-200/90 shadow-2xs'
-          }`}>
-            <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-xl bg-teal-100 text-[#0680A6] flex items-center justify-center shadow-xs">
-                  <ShieldCheck className="w-4 h-4" />
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-xs font-black uppercase tracking-wider text-slate-900">
-                      Letter of Authorization (LOA)
-                    </h3>
-                    <span className="text-[10px] font-extrabold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-md border border-slate-200">
-                      Optional
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-slate-400">Signed candidate consent / letter of authorization (PDF, PNG, JPG)</p>
-                </div>
-              </div>
-              <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider bg-white px-2.5 py-1 rounded-lg border border-slate-200">
-                Max 15MB
-              </span>
-            </div>
-
-            {!loaDocument ? (
-              <label className="border-2 border-dashed border-slate-300 hover:border-[#0680A6] bg-white rounded-2xl p-5 flex flex-col items-center justify-center cursor-pointer transition-all hover:bg-teal-50/20 group">
-                <Upload className="w-7 h-7 text-slate-400 group-hover:text-[#0680A6] mb-2 transition-colors" />
-                <span className="text-xs font-bold text-slate-700 group-hover:text-[#0680A6]">
-                  Click to select signed candidate LOA
-                </span>
-                <span className="text-[10px] text-slate-400 mt-0.5">Supports PDF, DOC, DOCX, JPG, PNG up to 15MB</span>
-                <input
-                  type="file"
-                  accept=".pdf,.doc,.docx,image/*"
-                  className="hidden"
-                  onChange={(e) => onDocumentChange(e.target.files?.[0], true)}
-                />
-              </label>
-            ) : (
-              <div className="p-4 bg-emerald-50/80 border border-emerald-200 rounded-2xl flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center">
-                    <FileText className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-slate-900 text-xs sm:text-sm">{loaFileName || 'Candidate_LOA_Consent'}</span>
-                      <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-emerald-100 text-emerald-800">
-                        Ready (Base64)
-                      </span>
-                    </div>
-                    <span className="text-[10px] text-slate-400 font-medium">Verified Signed Consent Attached</span>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onDocumentChange(undefined, true)}
-                  className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
-                  title="Remove LOA document"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            )}
-          </div>
-
-          {/* Supporting Documents Card (Optional) */}
-          <div className="p-6 rounded-3xl bg-slate-50/70 border border-slate-200/90 space-y-3 shadow-2xs">
-            <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center shadow-xs">
-                  <FileText className="w-4 h-4" />
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-xs font-black uppercase tracking-wider text-slate-900">
-                      Supporting Verification Document
-                    </h3>
-                    <span className="text-[10px] font-bold text-slate-400 bg-white px-2 py-0.5 rounded-md border border-slate-200">
-                      Optional
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-slate-400">Experience letter, relieving letter, payslips, or government ID</p>
-                </div>
-              </div>
-              <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider bg-white px-2.5 py-1 rounded-lg border border-slate-200">
-                Max 15MB
-              </span>
-            </div>
-
-            {!supportingDocument ? (
-              <label className="border-2 border-dashed border-slate-300 hover:border-indigo-500 bg-white rounded-2xl p-5 flex flex-col items-center justify-center cursor-pointer transition-all hover:bg-indigo-50/20 group">
-                <Upload className="w-7 h-7 text-slate-400 group-hover:text-indigo-600 mb-2 transition-colors" />
-                <span className="text-xs font-bold text-slate-700 group-hover:text-indigo-600">
-                  Click to select supporting verification proof
-                </span>
-                <span className="text-[10px] text-slate-400 mt-0.5">Supports PDF, DOC, DOCX, JPG, PNG up to 15MB</span>
-                <input
-                  type="file"
-                  accept=".pdf,.doc,.docx,image/*"
-                  className="hidden"
-                  onChange={(e) => onDocumentChange(e.target.files?.[0], false)}
-                />
-              </label>
-            ) : (
-              <div className="p-4 bg-indigo-50/80 border border-indigo-200 rounded-2xl flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  <div className="w-8 h-8 rounded-lg bg-indigo-100 text-indigo-700 flex items-center justify-center">
-                    <FileText className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-slate-900 text-xs sm:text-sm">{supportingDocFileName || 'Supporting_Document'}</span>
-                      <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-indigo-100 text-indigo-800">
-                        Ready (Base64)
-                      </span>
-                    </div>
-                    <span className="text-[10px] text-slate-400 font-medium">Supporting Document Attached</span>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onDocumentChange(undefined, false)}
-                  className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
-                  title="Remove supporting document"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            )}
-          </div>
-
-          {/* Document Error Alert */}
-          {documentError && (
-            <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs sm:text-sm font-bold flex items-center gap-2.5 animate-shake md:col-span-2">
-              <AlertCircle className="w-5 h-5 text-rose-600 shrink-0" />
-              <span>{documentError}</span>
-            </div>
-          )}
-        </div>
-
-        {/* Additional Notes / Remarks */}
-        <div className="p-6 rounded-3xl bg-slate-50/70 border border-slate-200/90 space-y-2.5 shadow-2xs">
-          <label className="block text-xs font-black uppercase tracking-wider text-slate-900">
-            Special Instructions / Reference Notes (Optional)
-          </label>
-          <textarea
-            rows={2}
-            value={remarks}
-            onChange={(e) => onRemarksChange(e.target.value)}
-            placeholder="Enter any specific queries or verification reference notes for the verifier..."
-            className="w-full p-4 bg-white border-2 border-slate-200/90 rounded-2xl text-sm text-slate-900 placeholder-slate-400 outline-none focus:border-[#0680A6] focus:ring-4 focus:ring-teal-500/15 transition-all resize-y font-medium"
-          />
-        </div>
+    
 
         {/* Fintech Razorpay Payment Trust Card */}
         <div className="p-6 rounded-3xl bg-gradient-to-br from-sky-50/90 via-teal-50/70 to-emerald-50/90 border-2 border-teal-200/90 shadow-md space-y-4">

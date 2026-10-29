@@ -1,16 +1,30 @@
-  import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
-  import type { ReactNode } from 'react'
+  import { BrowserRouter, Navigate, Route, Routes,useLocation } from 'react-router-dom'
+  import type { ReactNode, } from 'react'
+  import { useEffect } from 'react'
   import { AuthProvider } from './AuthContext'
   import Dashboard from './Dashboard'
   import Home from './Home' 
   import Login from './Login'
   import ForgotPassword from './ForgotPassword'
-  import ProtectedRoute from './ProtectedRoute'
+  import ProtectedRoute, { GuestOnlyRoute } from './ProtectedRoute'
+  import SessionTimeoutModal from './Components/SessionTimeoutModal'
   import Register from './Register'
   import bgVideo from './assets/video/this_is_good_change_one_thing.mp4'
   import PrivacyPolicy from './PrivacyPolicy'
   import CookiePolicy from './CookiePolicy'
   import './App.css'
+
+  function ScrollToTop() {
+    const { pathname } = useLocation()
+ 
+    useEffect(() => {
+      window.scrollTo(0, 0)
+      document.documentElement.scrollTop = 0
+      document.body.scrollTop = 0
+    }, [pathname])
+ 
+    return null
+  }
 
   // Clean up deprecated verification data from local storage
   try {
@@ -84,49 +98,55 @@
     return (
       <BrowserRouter>
         <AuthProvider>
+          <ScrollToTop />
+          <SessionTimeoutModal />
           <Routes>
             <Route path="/" element={<Home />} />
+            <Route path="/privacy-policy" element={<PrivacyPolicy />} />
+            <Route path="/cookie-policy" element={<CookiePolicy />} />
             <Route
               path="/login"
               element={
-                <AuthLayout>
-                  <Login />
-                </AuthLayout>
+                <GuestOnlyRoute>
+                  <AuthLayout>
+                    <Login />
+                  </AuthLayout>
+                </GuestOnlyRoute>
               }
             />
             <Route
               path="/register"
               element={
-                <AuthLayout>
-                  <Register />
-                </AuthLayout>
+                <GuestOnlyRoute>
+                  <AuthLayout>
+                    <Register />
+                  </AuthLayout>
+                </GuestOnlyRoute>
               }
             />
             <Route
               path="/forgot-password"
               element={
-                <AuthLayout>
-                  <ForgotPassword />
-                </AuthLayout>
-            }
-          />
-          <Route
-            path="/*"
-            element={
-              <ProtectedRoute>
-                <Dashboard />
-              </ProtectedRoute>
-            }
-          />
-          <Route path="*" element={<Navigate to="/" replace />} />
-          <Route path="/privacy-policy" element={<PrivacyPolicy />} />
-          <Route path="/cookie-policy" element={<CookiePolicy />} />
-        
-        </Routes>
-        
-      </AuthProvider>
-    </BrowserRouter>
-  )
-}
+                <GuestOnlyRoute>
+                  <AuthLayout>
+                    <ForgotPassword />
+                  </AuthLayout>
+                </GuestOnlyRoute>
+              }
+            />
+            <Route
+              path="/*"
+              element={
+                <ProtectedRoute>
+                  <Dashboard />
+                </ProtectedRoute>
+              }
+            />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </AuthProvider>
+      </BrowserRouter>
+    )
+  }
 
 export default App

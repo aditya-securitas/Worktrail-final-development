@@ -18,7 +18,8 @@ import {
   Check,
   Briefcase
 } from "lucide-react";
-import { API_ENDPOINTS,API_HEADER } from "../endpoint";
+import { API_ENDPOINTS,getAPI_HEADER } from "../endpoint";
+import axios from 'axios';
 
 type OrgType = {
   OrganizationID: number;
@@ -100,19 +101,14 @@ const UserMaster: React.FC = () => {
     org.OrganizationName?.toLowerCase().includes(orgSearch.toLowerCase())
   );
 
-  // Fetch organizations
   const fetchOrgs = async () => {
     setOrgLoading(true);
     setOrgError(null);
     try {
-      const response = await fetch(API_ENDPOINTS.OrgmasterData, {
-        method: "GET",
-        headers: API_HEADER,
+      const response = await axios.get(API_ENDPOINTS.OrgmasterData, {
+        headers: getAPI_HEADER(),
       });
-      if (!response.ok) {
-        throw new Error(`Error: ${response.statusText}`);
-      }
-      const data = await response.json();
+      const data = response.data;
       if (data && Array.isArray(data.data)) {
         setOrganizations(data.data);
       } else {
@@ -132,41 +128,34 @@ const UserMaster: React.FC = () => {
     fetchOrgs();
   }, []);
 
-  // Fetch contributor admins
-  const fetchContributorAdmins = () => {
+  const fetchContributorAdmins = async () => {
     setAdminLoading(true);
     setAdminError(null);
-    fetch(API_ENDPOINTS.ContributorAdminData, {
-      method: "GET",
-      headers: API_HEADER,
-    })
-      .then((res) => {
-        if (!res.ok) throw new Error("Error fetching contributor admins");
-        return res.json();
-      })
-      .then((data) => {
-        if (data && Array.isArray(data.data)) {
-          const rows: AdminDataRow[] = data.data.map((item: any) => ({
-            id: item.id,
-            username: item.username,
-            password: item.password,
-            activestatus: item.activestatus,
-            Usertype: item.Usertype,
-            EmailID: item.EmailID,
-            UserMasterID: item.UserMasterID,
-          }));
-          setAdminData(rows);
-        } else {
-          setAdminData([]);
-        }
-      })
-      .catch((err) => {
-        setAdminError(err?.message || "Failed to load contributor admins");
-        setAdminData([]);
-      })
-      .finally(() => {
-        setAdminLoading(false);
+    try {
+      const response = await axios.get(API_ENDPOINTS.ContributorAdminData, {
+        headers: getAPI_HEADER(),
       });
+      const data = response.data;
+      if (data && Array.isArray(data.data)) {
+        const rows: AdminDataRow[] = data.data.map((item: any) => ({
+          id: item.id,
+          username: item.username,
+          password: item.password,
+          activestatus: item.activestatus,
+          Usertype: item.Usertype,
+          EmailID: item.EmailID,
+          UserMasterID: item.UserMasterID,
+        }));
+        setAdminData(rows);
+      } else {
+        setAdminData([]);
+      }
+    } catch (err: any) {
+      setAdminError(err?.message || "Failed to load contributor admins");
+      setAdminData([]);
+    } finally {
+      setAdminLoading(false);
+    }
   };
 
   useEffect(() => {
@@ -297,13 +286,15 @@ const UserMaster: React.FC = () => {
         usermasterid: pendingChange.to === "ContributorUser" ? "3" : "2",
       };
 
-      const res = await fetch(API_ENDPOINTS.ContributorUpdate, {
-        method: "POST",
-        headers: API_HEADER,
-        body: JSON.stringify(payload),
-      });
+      // Assuming axios has already been imported: import axios from "axios";
+      const res = await axios.post(
+        API_ENDPOINTS.ContributorUpdate,
+        payload,
+        { headers: getAPI_HEADER() }
+      );
 
-      if (!res.ok) {
+      // The request succeeded if no error was thrown, handle error case from the response if needed
+      if (res.status < 200 || res.status >= 300) {
         throw new Error(`Update failed: ${res.status}`);
       }
 

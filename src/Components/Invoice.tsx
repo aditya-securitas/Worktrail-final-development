@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useEffect } from 'react'
 import * as XLSX from 'xlsx'
 import { useAuth } from '../useAuth'
-import { API_ENDPOINTS } from '../endpoint'
+import { API_ENDPOINTS,getAPI_HEADER } from '../endpoint'
 import {
   Receipt,
   Search,
@@ -26,6 +26,7 @@ import {
 } from 'lucide-react'
 import { type VerificationRecord } from './CandidateVerificationForm'
 import { OrgLogo } from './OrgLogo'
+import axios from 'axios';
 
 export interface TransactionRecord {
   id: string
@@ -71,39 +72,35 @@ export default function Invoice() {
       let clientEmpList: any[] = []
 
       try {
-        const res = await fetch(targetUrl, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            APIKEY: 'Securitas@#!1234',
-          },
-          body: JSON.stringify({
+        // Use axios for POST
+        const res = await axios.post(
+          targetUrl,
+          {
             Clientemail: clientEmail,
             email: clientEmail,
-          }),
-        })
-        if (res.ok) {
-          const data = await res.json()
-          clientEmpList = Array.isArray(data) ? data : data?.data || data?.candidates || []
-        }
+          },
+          {
+            headers: getAPI_HEADER()
+          }
+        )
+        const data = res.data
+        clientEmpList = Array.isArray(data) ? data : data?.data || data?.candidates || []
       } catch (err) {
-        console.warn('ClientEmpData POST fetch notice in Invoice:', err)
+        console.warn('ClientEmpData POST axios error in Invoice:', err)
       }
 
       if (!clientEmpList || clientEmpList.length === 0) {
         try {
-          const getRes = await fetch(targetUrl, {
-            method: 'GET',
+          // Use axios for GET
+          const getRes = await axios.get(targetUrl, {
             headers: {
               APIKEY: 'Securitas@#!1234',
-            },
+            }
           })
-          if (getRes.ok) {
-            const getData = await getRes.json()
-            clientEmpList = Array.isArray(getData) ? getData : getData?.data || getData?.candidates || []
-          }
+          const getData = getRes.data
+          clientEmpList = Array.isArray(getData) ? getData : getData?.data || getData?.candidates || []
         } catch (getErr) {
-          console.warn('ClientEmpData GET fetch notice in Invoice:', getErr)
+          console.warn('ClientEmpData GET axios error in Invoice:', getErr)
         }
       }
 

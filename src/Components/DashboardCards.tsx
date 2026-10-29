@@ -1,4 +1,4 @@
-import { Folder, Clock, CheckCircle2, AlertTriangle, HelpCircle, ThumbsUp } from 'lucide-react'
+import { Folder, Clock, Check, CheckCircle2, AlertTriangle, HelpCircle, ThumbsUp } from 'lucide-react'
 
 export interface DashboardStats {
   totalCases: number
@@ -9,14 +9,27 @@ export interface DashboardStats {
   requestsResponded: number
 }
 
+export interface FacilitatorDashboardCounts {
+  total: number
+  pending: number
+  inProgress: number
+  approved: number
+  downloaded: number
+  appeal: number
+  rejected: number
+  downloadStatusComplete: number
+}
+
 interface DashboardCardsProps {
   userType?: string
   stats?: Partial<DashboardStats>
+  facilitatorCounts?: FacilitatorDashboardCounts | null
 }
 
-export function DashboardCards({ userType, stats }: DashboardCardsProps) {
+export function DashboardCards({ userType, stats, facilitatorCounts }: DashboardCardsProps) {
   const ut = (userType || '').toLowerCase().trim().replace(/[\s_-]+/g, '')
-  const isContributor = ut.includes('contributor') || ut === 'fascilator'
+  const isFacilitator = ut === 'fascilator' || ut === 'facilitator'
+  const isContributor = ut.includes('contributor') || isFacilitator
   const isClient = ut === 'client'
 
   const formatNumber = (val: number | undefined, fallback: number = 0) => {
@@ -120,13 +133,85 @@ export function DashboardCards({ userType, stats }: DashboardCardsProps) {
     },
   ]
 
-  const filteredCards = isClient
-    ? clientCards
-    : isContributor
-      ? cards.filter(card => card.title !== 'CASE RESPONDED' && card.title !== 'CASE REJECTED')
-      : cards;
+  const facilitatorCards = [
+    {
+      title: 'TOTAL CASES',
+      value: formatNumber(facilitatorCounts?.total),
+      sub: 'Cases for mapped organizations',
+      icon: Folder,
+      colorClass: 'text-[#5850EC]',
+      barColor: 'bg-[#5850EC]',
+      iconBg: 'bg-indigo-50 text-[#5850EC]',
+    },
+    {
+      title: 'PENDING',
+      value: formatNumber(facilitatorCounts?.pending),
+      sub: 'Awaiting action',
+      icon: Clock,
+      colorClass: 'text-orange-500',
+      barColor: 'bg-orange-500',
+      iconBg: 'bg-orange-50 text-orange-500',
+    },
+    {
+      title: 'IN PROGRESS',
+      value: formatNumber(facilitatorCounts?.inProgress),
+      sub: 'Currently being processed',
+      icon: HelpCircle,
+      colorClass: 'text-blue-500',
+      barColor: 'bg-blue-500',
+      iconBg: 'bg-blue-50 text-blue-500',
+    },
+    {
+      title: 'APPROVED',
+      value: formatNumber(facilitatorCounts?.approved),
+      sub: 'Approved cases',
+      icon: CheckCircle2,
+      colorClass: 'text-emerald-500',
+      barColor: 'bg-emerald-500',
+      iconBg: 'bg-emerald-50 text-emerald-500',
+    },
+    {
+      title: 'DOWNLOADED',
+      value: formatNumber(facilitatorCounts?.downloaded),
+      sub: 'Downloaded cases',
+      icon: ThumbsUp,
+      colorClass: 'text-pink-500',
+      barColor: 'bg-pink-500',
+      iconBg: 'bg-pink-50 text-pink-500',
+    },
+    {
+      title: 'APPEALS',
+      value: formatNumber(facilitatorCounts?.appeal),
+      sub: 'Cases under appeal',
+      icon: AlertTriangle,
+      colorClass: 'text-red-500',
+      barColor: 'bg-red-500',
+      iconBg: 'bg-red-50 text-red-500',
+    },
+    {
+      title: 'DOWNLOAD STATUS 1',
+      value: formatNumber(facilitatorCounts?.downloadStatusComplete),
+      sub: 'Records flagged as downloaded',
+      icon: Check,
+      colorClass: 'text-teal-600',
+      barColor: 'bg-teal-600',
+      iconBg: 'bg-teal-50 text-teal-600',
+    },
+  ]
 
-  const gridColsClass = filteredCards.length === 4 ? 'grid-cols-2 lg:grid-cols-4' : 'grid-cols-2 md:grid-cols-3 lg:grid-cols-6';
+  const filteredCards = isFacilitator
+    ? facilitatorCards
+    : isClient
+      ? clientCards
+      : isContributor
+        ? cards.filter(card => card.title !== 'CASE RESPONDED' && card.title !== 'CASE REJECTED')
+        : cards;
+
+  const gridColsClass = isFacilitator
+    ? 'grid-cols-2 md:grid-cols-4 xl:grid-cols-7'
+    : filteredCards.length === 4
+      ? 'grid-cols-2 lg:grid-cols-4'
+      : 'grid-cols-2 md:grid-cols-3 lg:grid-cols-6';
   
   // Dynamic design variables based on role (Admin = small text / Contributor = large text)
   const titleSize = isClient || isContributor ? 'text-[12px]' : 'text-[11px]';
@@ -162,4 +247,3 @@ export function DashboardCards({ userType, stats }: DashboardCardsProps) {
   )
 }
 export default DashboardCards
-

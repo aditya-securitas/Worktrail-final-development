@@ -1,57 +1,33 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import type { FormEvent, ChangeEvent } from 'react'
 import {
   Building2,
-  Search,
   CheckCircle2,
-  Calendar,
-  User,
-  Briefcase,
-  Mail,
-  Phone,
   FileText,
-  Upload,
-  RotateCcw,
-  Sparkles,
   ShieldCheck,
-  BadgeAlert,
-  ChevronDown,
   X,
   Lock,
   LogOut,
   Layers,
-  FileCheck,
-  ClipboardList,
   RefreshCw,
   AlertCircle,
-  CreditCard,
   LayoutGrid,
-  Zap,
   FileSpreadsheet,
-  Download,
   ArrowLeft,
   UserCheck,
   Check,
-  Plus,
   ArrowRight,
   Clock,
-  ChevronRight,
-  Info,
-  Award,
   Copy,
-  ExternalLink,
-  Shield,
-  AlertTriangle,
-  ChevronUp,
-  Eye,
+  AlertTriangle
 } from 'lucide-react'
 import * as XLSX from 'xlsx'
 import { useAuth } from '../useAuth'
 import { useNavigate, Link } from 'react-router-dom'
-import { API_ENDPOINTS, axios } from '../endpoint'
+import { API_ENDPOINTS, axios,getAPI_HEADER } from '../endpoint'
 import Logo_w from '../assets/Img/logo_w.png'
 import { markClientHasRequests } from '../client-utils'
-import { OrgLogo, getDynamicBrandDomain, getOrgLogoUrl } from './OrgLogo'
+import { OrgLogo } from './OrgLogo'
 import { VerifierPicker } from './CandidateVerification/VerifierPicker'
 import { SingleCandidateForm } from './CandidateVerification/SingleCandidateForm'
 import { BulkCandidateUploader } from './CandidateVerification/BulkCandidateUploader'
@@ -729,10 +705,7 @@ export async function requestBackendCreateOrderWithPriceMatch(params: {
 
     try {
       const response = await axios.post(API_ENDPOINTS.payments.createOrder, payload, {
-        headers: {
-          'Content-Type': 'application/json',
-          APIKEY: DYNAMIC_FIELD_API_KEY,
-        },
+        headers: getAPI_HEADER(),
       })
 
       if (response.data) {
@@ -1241,6 +1214,7 @@ function CandidateVerificationForm() {
 
   // Dynamic single candidate form values (excluding Contributor)
   const [singleForm, setSingleForm] = useState<{ [k: string]: string }>({})
+  const [singleFieldErrors, setSingleFieldErrors] = useState<Record<string, string>>({})
   const [uploadedFiles, setUploadedFiles] = useState<File[]>([])
   const [remarks, setRemarks] = useState('')
 
@@ -1254,7 +1228,6 @@ function CandidateVerificationForm() {
   // Single payment / submission state
   const [amount, setAmount] = useState('')
   const [selectedOrgAmount, setSelectedOrgAmount] = useState(0)
-  // Dynamic Pricing State (fetched from API or calculated from organization)
   const [orgBasePrice, setOrgBasePrice] = useState<number>(VERIFICATION_BASE_PRICE)
   const [orgGstAmount, setOrgGstAmount] = useState<number>(VERIFICATION_GST_AMOUNT)
   const [orgTotalPrice, setOrgTotalPrice] = useState<number>(VERIFICATION_TOTAL_PRICE)
@@ -1283,6 +1256,100 @@ function CandidateVerificationForm() {
   const [paymentTargetMode, setPaymentTargetMode] = useState<'single' | 'bulk'>('single')
   const [paymentState, setPaymentState] = useState<'idle' | 'processing' | 'success'>('idle')
   const [paymentMessage, setPaymentMessage] = useState<string | null>(null)
+
+  const getMissingDynamicFields = (row: Record<string, any>) =>
+    getVisibleDynamicFields(dynamicFields).filter(
+      (field) => !String(row[field.DBFieldName] ?? '').trim()
+    )
+
+  const isJoiningDateField = (field: DynamicField) => {
+    const name = `${field.DBFieldName} ${field.DisplayFieldName}`.toLowerCase()
+    return name.includes('joining') || name.includes('dateofjoining') || /\bdoj\b/.test(name)
+  }
+
+  const isLeavingDateField = (field: DynamicField) => {
+    const name = `${field.DBFieldName} ${field.DisplayFieldName}`.toLowerCase()
+    return name.includes('leaving') || name.includes('dateofleaving') || /\bdol\b/.test(name)
+  }
+
+  const getTodayDate = () => {
+    const today = new Date()
+    return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(
+      today.getDate()
+    ).padStart(2, '0')}`
+  }
+
+  const getEmploymentDateErrors = (row: Record<string, any>): Record<string, string> => {
+    const today = getTodayDate()
+    const fields = getVisibleDynamicFields(dynamicFields)
+    const joiningFields = fields.filter(isJoiningDateField)
+    const leavingFields = fields.filter(isLeavingDateField)
+    const errors: Record<string, string> = {}
+
+    joiningFields.forEach((field) => {
+      const value = String(row[field.DBFieldName] ?? '').trim()
+      if (value && value > today) {
+        errors[field.DBFieldName] = 'Date of joining cannot be after today.'
+      }
+    })
+
+    leavingFields.forEach((field) => {
+      const value = String(row[field.DBFieldName] ?? '').trim()
+      if (!value) return
+      if (value > today) {
+        errors[field.DBFieldName] = 'Date of leaving cannot be after today.'
+        return
+      }
+
+      const joiningDate = joiningFields
+        .map((joiningField) => String(row[joiningField.DBFieldName] ?? '').trim())
+        .find(Boolean)
+      if (joiningDate && value < joiningDate) {
+        errors[field.DBFieldName] = 'Date of leaving cannot be before date of joining.'
+      }
+    })
+
+    return errors
+  }
+
+  const getBulkEmploymentDateError = (rows: Record<string, any>[]) => {
+    const invalidRowIndex = rows.findIndex(
+      (row) => Object.keys(getEmploymentDateErrors(row)).length > 0
+    )
+    if (invalidRowIndex < 0) return null
+
+    const invalidFieldNames = Object.entries(getEmploymentDateErrors(rows[invalidRowIndex]))
+      .map(([key, message]) => `${fieldsLabel(key)} (${message})`)
+      .join(', ')
+    return `Correct the employment dates for candidate row ${invalidRowIndex + 1}: ${invalidFieldNames}.`
+  }
+
+  const fieldsLabel = (dbFieldName: string) =>
+    dynamicFields.find((field) => field.DBFieldName === dbFieldName)?.DisplayFieldName || dbFieldName
+
+  useEffect(() => {
+    const today = getTodayDate()
+    const fields = getVisibleDynamicFields(dynamicFields)
+    const joiningDate = fields
+      .filter(isJoiningDateField)
+      .map((field) => String(singleForm[field.DBFieldName] ?? '').trim())
+      .find(Boolean)
+
+    fields.forEach((field) => {
+      if (!isJoiningDateField(field) && !isLeavingDateField(field)) return
+      const input = document.getElementById(`dynamic_col_${field.DBFieldName}`) as
+        | HTMLInputElement
+        | HTMLTextAreaElement
+        | null
+      if (!input || input instanceof HTMLTextAreaElement) return
+      input.max = today
+      if (isLeavingDateField(field)) {
+        input.min = joiningDate && joiningDate <= today ? joiningDate : ''
+      } else {
+        input.removeAttribute('min')
+      }
+    })
+  }, [dynamicFields, singleForm])
 
   // Bulk upload feature states
   const [bulkFile, setBulkFile] = useState<File | null>(null)
@@ -1365,10 +1432,7 @@ function CandidateVerificationForm() {
             Clientemail: user?.username || user?.EmailID || record.submittedBy || '',
           },
           {
-            headers: {
-              'Content-Type': 'application/json',
-              APIKEY: 'Securitas@#!1234',
-            },
+            headers: getAPI_HEADER(),
           }
         )
 
@@ -1420,7 +1484,7 @@ function CandidateVerificationForm() {
       setOrgError(null)
       try {
         const response = await axios.get(API_ENDPOINTS.OrgmasterData, {
-          headers: { APIKEY: DYNAMIC_FIELD_API_KEY },
+          headers: getAPI_HEADER(),
         })
         if (response.data && Array.isArray(response.data.data)) {
           setOrganizations(response.data.data)
@@ -1446,6 +1510,7 @@ function CandidateVerificationForm() {
       setDynamicFieldError(null)
       setDynamicFields([])
       setSingleForm({})
+      setSingleFieldErrors({})
       setContributorColName('Contributor')
 
       if (!selectedOrgId || !selectedOrgName) {
@@ -1460,10 +1525,7 @@ function CandidateVerificationForm() {
             Contributor: selectedOrgName,
           },
           {
-            headers: {
-              APIKEY: DYNAMIC_FIELD_API_KEY,
-              'Content-Type': 'application/json',
-            },
+            headers: getAPI_HEADER(),
           }
         )
 
@@ -1521,10 +1583,7 @@ function CandidateVerificationForm() {
         API_ENDPOINTS.ContributorAdminFormDynamic,
         { Contributor: selectedOrgName },
         {
-          headers: {
-            APIKEY: DYNAMIC_FIELD_API_KEY,
-            'Content-Type': 'application/json',
-          },
+          headers: getAPI_HEADER(),
         }
       )
       const parsed = parseDynamicFieldsFromApi(response.data)
@@ -1753,7 +1812,7 @@ function CandidateVerificationForm() {
             Contributor: selectedOrgName,
             Clientemail: clientEmail,
           },
-          { headers: { 'Content-Type': 'application/json' } }
+          { headers: getAPI_HEADER() }
         )
         setPaymentState('success')
         setPaymentMessage(
@@ -1830,6 +1889,48 @@ function CandidateVerificationForm() {
     recordsToPay: any[],
     mode: 'single' | 'bulk'
   ) => {
+    if (mode === 'single') {
+      const dateErrors = getEmploymentDateErrors(singleForm)
+      if (Object.keys(dateErrors).length > 0) {
+        setSingleFieldErrors((current) => ({ ...current, ...dateErrors }))
+        setPaymentMessage('Use today or an earlier date, and make sure date of leaving is on or after date of joining.')
+        const firstInvalidField = Object.keys(dateErrors)[0]
+        document.getElementById(`dynamic_col_${firstInvalidField}`)?.focus()
+        return
+      }
+
+      const missingFields = getMissingDynamicFields(singleForm)
+      if (!dynamicFields.length || missingFields.length > 0) {
+        setSingleFieldErrors(
+          Object.fromEntries(
+            missingFields.map((field) => [field.DBFieldName, `${field.DisplayFieldName} is required.`])
+          )
+        )
+        setPaymentMessage(
+          !dynamicFields.length
+            ? 'Dynamic verifier fields are not loaded. Please try again.'
+            : 'Complete all verifier fields before continuing to payment.'
+        )
+        return
+      }
+    } else {
+      const dateError = getBulkEmploymentDateError(recordsToPay)
+      if (dateError) {
+        setBulkError(dateError)
+        return
+      }
+
+      const incompleteRow = recordsToPay.find((row) => getMissingDynamicFields(row).length > 0)
+      if (!dynamicFields.length || incompleteRow) {
+        setBulkError(
+          !dynamicFields.length
+            ? 'Dynamic verifier fields are not loaded. Please try again.'
+            : 'Complete every dynamic verifier field for all candidates before continuing to payment.'
+        )
+        return
+      }
+    }
+
     setPaymentMessage(null)
     setDocumentError(null)
     if (mode === 'single') {
@@ -1861,6 +1962,38 @@ function CandidateVerificationForm() {
   const handlePayment = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     setDocumentError(null)
+    const dateErrors = getEmploymentDateErrors(singleForm)
+    if (Object.keys(dateErrors).length > 0) {
+      setSingleFieldErrors((current) => ({ ...current, ...dateErrors }))
+      setPaymentMessage('Use today or an earlier date, and make sure date of leaving is on or after date of joining.')
+      const firstInvalidField = Object.keys(dateErrors)[0]
+      document.getElementById(`dynamic_col_${firstInvalidField}`)?.focus()
+      return
+    }
+
+    const missingFields = getMissingDynamicFields(singleForm)
+    if (!dynamicFields.length || missingFields.length > 0) {
+      setSingleFieldErrors(
+        Object.fromEntries(
+          missingFields.map((field) => [field.DBFieldName, `${field.DisplayFieldName} is required.`])
+        )
+      )
+      setPaymentMessage(
+        !dynamicFields.length
+          ? 'Dynamic verifier fields are not loaded. Please try again.'
+          : 'Complete all verifier fields before continuing to payment.'
+      )
+      const firstMissingField = missingFields[0]
+      if (firstMissingField) {
+        document.getElementById(`dynamic_col_${firstMissingField.DBFieldName}`)?.focus()
+      }
+      return
+    }
+    if (!event.currentTarget.checkValidity()) {
+      event.currentTarget.reportValidity()
+      return
+    }
+    setSingleFieldErrors({})
     await startPayment(
       [{ ...singleForm, LOA: loaDocument || '', SupportingDocs: supportingDocument || '' }],
       'single'
@@ -1878,6 +2011,25 @@ function CandidateVerificationForm() {
     setBulkError('')
     if (!bulkFile || bulkRows.length === 0) {
       setBulkError('Please select a populated Excel/CSV file before proceeding to payment.')
+      return
+    }
+    if (!dynamicFields.length) {
+      setBulkError('Dynamic verifier fields are not loaded. Please try again.')
+      return
+    }
+    const incompleteRowIndex = bulkRows.findIndex((row) => getMissingDynamicFields(row).length > 0)
+    const dateError = getBulkEmploymentDateError(bulkRows)
+    if (dateError) {
+      setBulkError(dateError)
+      return
+    }
+    if (incompleteRowIndex >= 0) {
+      const missingFields = getMissingDynamicFields(bulkRows[incompleteRowIndex])
+      setBulkError(
+        `Complete all dynamic fields for candidate row ${incompleteRowIndex + 1}: ${missingFields
+          .map((field) => field.DisplayFieldName)
+          .join(', ')}.`
+      )
       return
     }
 
@@ -1907,6 +2059,56 @@ function CandidateVerificationForm() {
   // Confirm Payer Details in Modal & Trigger Razorpay Gateway
   const handleConfirmPaymentModal = (e: FormEvent) => {
     e.preventDefault()
+    if (paymentTargetMode === 'single') {
+      const dateErrors = getEmploymentDateErrors(singleForm)
+      if (Object.keys(dateErrors).length > 0) {
+        setIsPaymentModalOpen(false)
+        setSingleFieldErrors((current) => ({ ...current, ...dateErrors }))
+        setPaymentMessage('Use today or an earlier date, and make sure date of leaving is on or after date of joining.')
+        const firstInvalidField = Object.keys(dateErrors)[0]
+        document.getElementById(`dynamic_col_${firstInvalidField}`)?.focus()
+        return
+      }
+
+      const missingFields = getMissingDynamicFields(singleForm)
+      if (!dynamicFields.length || missingFields.length > 0) {
+        setIsPaymentModalOpen(false)
+        setSingleFieldErrors(
+          Object.fromEntries(
+            missingFields.map((field) => [field.DBFieldName, `${field.DisplayFieldName} is required.`])
+          )
+        )
+        setPaymentMessage(
+          !dynamicFields.length
+            ? 'Dynamic verifier fields are not loaded. Please try again.'
+            : 'Complete all verifier fields before continuing to payment.'
+        )
+        return
+      }
+    } else {
+      const dateError = getBulkEmploymentDateError(bulkRows)
+      if (dateError) {
+        setIsPaymentModalOpen(false)
+        setBulkError(dateError)
+        return
+      }
+
+      const incompleteRowIndex = bulkRows.findIndex((row) => getMissingDynamicFields(row).length > 0)
+      if (!dynamicFields.length || incompleteRowIndex >= 0) {
+        setIsPaymentModalOpen(false)
+        const missingFields =
+          incompleteRowIndex >= 0 ? getMissingDynamicFields(bulkRows[incompleteRowIndex]) : []
+        setBulkError(
+          !dynamicFields.length
+            ? 'Dynamic verifier fields are not loaded. Please try again.'
+            : `Complete all dynamic fields for candidate row ${incompleteRowIndex + 1}: ${missingFields
+                .map((field) => field.DisplayFieldName)
+                .join(', ')}.`
+        )
+        return
+      }
+    }
+
     const rawPhone = (paymentSender.phone || '').replace(/\D/g, '')
     if (rawPhone && rawPhone.length !== 10) {
       alert('Please enter a valid 10-digit mobile number.')
@@ -1926,6 +2128,32 @@ function CandidateVerificationForm() {
     sender: { name: string; phone: string; email: string },
     customPayAmount?: number
   ) => {
+    const dateErrors = getEmploymentDateErrors(singleForm)
+    if (Object.keys(dateErrors).length > 0) {
+      setPaymentState('idle')
+      setPaymentMessage('Use today or an earlier date, and make sure date of leaving is on or after date of joining.')
+      setSingleFieldErrors((current) => ({ ...current, ...dateErrors }))
+      setIsPaymentModalOpen(false)
+      return
+    }
+
+    const missingFields = getMissingDynamicFields(singleForm)
+    if (!dynamicFields.length || missingFields.length > 0) {
+      setPaymentState('idle')
+      setPaymentMessage(
+        !dynamicFields.length
+          ? 'Dynamic verifier fields are not loaded. Please try again.'
+          : 'Complete all verifier fields before continuing to payment.'
+      )
+      setSingleFieldErrors(
+        Object.fromEntries(
+          missingFields.map((field) => [field.DBFieldName, `${field.DisplayFieldName} is required.`])
+        )
+      )
+      setIsPaymentModalOpen(false)
+      return
+    }
+
     setPaymentMessage(null)
     setPaymentState('processing')
 
@@ -2021,18 +2249,17 @@ function CandidateVerificationForm() {
         handler: async (paymentResponse: RazorpayPaymentResponse) => {
           setPaymentState('processing')
           setPaymentMessage('Verifying payment with payment gateway...')
+          let paymentConfirmationEmailSent: boolean | null = null
           try {
             const verification = await axios.post(
               API_ENDPOINTS.payments.verify,
               paymentResponse,
               {
-                headers: {
-                  'Content-Type': 'application/json',
-                  APIKEY: DYNAMIC_FIELD_API_KEY,
-                },
+                headers: getAPI_HEADER(),
               }
             )
             const result = verification.data
+            paymentConfirmationEmailSent = Boolean(result?.emailSent)
             const txn =
               result?.transaction?.TransactionID ||
               result?.TransactionID ||
@@ -2047,6 +2274,11 @@ function CandidateVerificationForm() {
               paymentResponse.razorpay_order_id,
               acceptedAmount || payAmount
             )
+            if (paymentConfirmationEmailSent !== null) {
+              setPaymentMessage((current) =>
+                `${current || 'Payment successful.'} ${paymentConfirmationEmailSent ? 'Confirmation email sent.' : 'Confirmation email could not be sent; please contact support.'}`
+              )
+            }
           } catch {
             const txn = paymentResponse.razorpay_payment_id || `TXN-${Date.now()}`
             setPaymentState('success')
@@ -2069,9 +2301,27 @@ function CandidateVerificationForm() {
       // 5. Open Razorpay Gateway Modal
       const checkout = new window.Razorpay(options)
       if (checkout.on) {
-        checkout.on('payment.failed', function (resp: any) {
+        checkout.on('payment.failed', async function (resp: any) {
+          let emailSent = false
+          const failedPaymentId = resp.error?.metadata?.payment_id
+          if (failedPaymentId) {
+            try {
+              const failureResponse = await axios.post(
+                API_ENDPOINTS.payments.failure,
+                {
+                  razorpay_order_id: resp.error?.metadata?.order_id || razorpayOrderId,
+                  razorpay_payment_id: failedPaymentId,
+                },
+                { headers: getAPI_HEADER() }
+              )
+              emailSent = Boolean(failureResponse.data?.emailSent)
+            } catch (error) {
+              console.error('[Payment] Could not report failed payment or send email:', error)
+            }
+          }
           setPaymentState('idle')
-          setPaymentMessage(`Payment failed: ${resp.error?.description || resp.error?.reason || 'Payment was declined'}`)
+          const failureMessage = `Payment failed: ${resp.error?.description || resp.error?.reason || 'Payment was declined'}`
+          setPaymentMessage(emailSent ? `${failureMessage} We sent a status email to your registered address.` : failureMessage)
         })
       }
       checkout.open()
@@ -2299,10 +2549,7 @@ function CandidateVerificationForm() {
           API_ENDPOINTS.clientEmpData,
           postPayload,
           {
-            headers: {
-              'Content-Type': 'application/json',
-              APIKEY: 'Securitas@#!1234',
-            },
+            headers: getAPI_HEADER(),
           }
         )
         apiPostSuccess = true
@@ -2354,6 +2601,25 @@ function CandidateVerificationForm() {
 
     if (!bulkFile || bulkRows.length === 0) {
       setBulkError('Please select a populated Excel/CSV file before proceeding to payment.')
+      return
+    }
+    const dateError = getBulkEmploymentDateError(bulkRows)
+    if (dateError) {
+      setBulkError(dateError)
+      return
+    }
+    if (!dynamicFields.length) {
+      setBulkError('Dynamic verifier fields are not loaded. Please try again.')
+      return
+    }
+    const incompleteRowIndex = bulkRows.findIndex((row) => getMissingDynamicFields(row).length > 0)
+    if (incompleteRowIndex >= 0) {
+      const missingFields = getMissingDynamicFields(bulkRows[incompleteRowIndex])
+      setBulkError(
+        `Complete all dynamic fields for candidate row ${incompleteRowIndex + 1}: ${missingFields
+          .map((field) => field.DisplayFieldName)
+          .join(', ')}.`
+      )
       return
     }
 
@@ -2431,18 +2697,17 @@ function CandidateVerificationForm() {
           setBulkUploading(true)
           setBulkMessage('Payment verified! Submitting candidate batch to live database...')
           let txn = paymentResponse.razorpay_payment_id || `TXN-BULK-${Date.now()}`
+          let paymentConfirmationEmailSent: boolean | null = null
           try {
             const verification = await axios.post(
               API_ENDPOINTS.payments.verify,
               paymentResponse,
               {
-                headers: {
-                  'Content-Type': 'application/json',
-                  APIKEY: DYNAMIC_FIELD_API_KEY,
-                },
+                headers: getAPI_HEADER(),
               }
             )
             const result = verification.data
+            paymentConfirmationEmailSent = Boolean(result?.emailSent)
             txn =
               result?.transaction?.TransactionID ||
               result?.TransactionID ||
@@ -2458,6 +2723,13 @@ function CandidateVerificationForm() {
             paymentResponse.razorpay_order_id,
             acceptedAmount || payAmount
           )
+          if (paymentConfirmationEmailSent !== null) {
+            if (paymentConfirmationEmailSent) {
+              setBulkMessage((current) => current ? `${current} Confirmation email sent.` : current)
+            } else {
+              setBulkError((current) => `${current ? `${current} ` : ''}Payment confirmation email could not be sent; please contact support.`)
+            }
+          }
         },
       }
 
@@ -2468,9 +2740,27 @@ function CandidateVerificationForm() {
       const checkout = new window.Razorpay(options)
 
       if (checkout.on) {
-        checkout.on('payment.failed', function (resp: any) {
+        checkout.on('payment.failed', async function (resp: any) {
+          let emailSent = false
+          const failedPaymentId = resp.error?.metadata?.payment_id
+          if (failedPaymentId) {
+            try {
+              const failureResponse = await axios.post(
+                API_ENDPOINTS.payments.failure,
+                {
+                  razorpay_order_id: resp.error?.metadata?.order_id || razorpayOrderId,
+                  razorpay_payment_id: failedPaymentId,
+                },
+                { headers: getAPI_HEADER() }
+              )
+              emailSent = Boolean(failureResponse.data?.emailSent)
+            } catch (error) {
+              console.error('[Payment] Could not report failed payment or send email:', error)
+            }
+          }
           setBulkUploading(false)
-          setBulkError(`Payment failed: ${resp.error?.description || resp.error?.reason || 'Payment declined'}`)
+          const failureMessage = `Payment failed: ${resp.error?.description || resp.error?.reason || 'Payment declined'}`
+          setBulkError(emailSent ? `${failureMessage} We sent a status email to your registered address.` : failureMessage)
         })
       }
 
@@ -2523,7 +2813,7 @@ function CandidateVerificationForm() {
         setOrgError(null)
         try {
           const response = await axios.get(API_ENDPOINTS.OrgmasterData, {
-            headers: { APIKEY: DYNAMIC_FIELD_API_KEY },
+            headers: getAPI_HEADER(),
           })
           if (response.data && Array.isArray(response.data.data)) {
             setOrganizations(response.data.data)
@@ -2766,7 +3056,22 @@ function CandidateVerificationForm() {
       dynamicFields={dynamicFields}
       contributorColName={contributorColName}
       singleForm={singleForm}
-      onFieldChange={(col, val) => setSingleForm((f) => ({ ...f, [col]: val }))}
+      validationErrors={singleFieldErrors}
+      onFieldChange={(col, val) => {
+        const nextForm = { ...singleForm, [col]: val }
+        setSingleForm(nextForm)
+        const dateFieldNames = getVisibleDynamicFields(dynamicFields)
+          .filter((field) => isJoiningDateField(field) || isLeavingDateField(field))
+          .map((field) => field.DBFieldName)
+        const dateErrors = getEmploymentDateErrors(nextForm)
+        setSingleFieldErrors((currentErrors) => {
+          const nextErrors = { ...currentErrors }
+          dateFieldNames.forEach((fieldName) => delete nextErrors[fieldName])
+          Object.assign(nextErrors, dateErrors)
+          if (!dateErrors[col]) delete nextErrors[col]
+          return nextErrors
+        })
+      }}
       remarks={remarks}
       onRemarksChange={setRemarks}
       loaDocument={loaDocument}
@@ -3478,6 +3783,7 @@ function CandidateVerificationForm() {
                 onClick={() => {
                   setSubmissionSuccess(false)
                   setShowRecentRequestsModal(true)
+                  navigate('/dashboard')
                 }}
                 className="w-full sm:w-auto px-4 py-2.5 rounded-xl border border-slate-300 hover:bg-white text-slate-700 font-bold text-xs tracking-wide transition-all cursor-pointer flex items-center justify-center gap-2 shadow-2xs"
               >
@@ -3494,28 +3800,13 @@ function CandidateVerificationForm() {
                     setLastSubmittedRecord(null)
                     setLastSubmittedBatch([])
                     setStep('organization')
+                    navigate('/CandidateVerification')
                   }}
                   className="flex-1 sm:flex-none px-4 py-2.5 rounded-xl border border-slate-300 hover:bg-white text-slate-700 font-bold text-xs transition-colors cursor-pointer"
                 >
                   Submit Another
                 </button>
-
-                {/* <button
-                  type="button"
-                  onClick={() => {
-                    setSubmissionSuccess(false)
-                    navigate('/dashboard', {
-                      state: {
-                        newRequestId: lastSubmittedRecord?.requestId || generatedRequestId,
-                        candidateName: lastSubmittedRecord?.candidateName || 'Candidate',
-                      },
-                    })
-                  }}
-                  className="flex-1 sm:flex-none px-5 py-2.5 bg-gradient-to-r from-[#10B981] to-[#5850EC] hover:brightness-110 text-white rounded-xl font-bold text-xs tracking-wide transition-all cursor-pointer shadow-md flex items-center justify-center gap-2"
-                >
-                  <LayoutGrid className="w-3.5 h-3.5" />
-                  <span>Go to Dashboard</span>
-                </button> */}
+           
               </div>
             </div>
           </div>

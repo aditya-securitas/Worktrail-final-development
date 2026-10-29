@@ -16,11 +16,8 @@ import {
   AlertTriangle,
   AlertCircle,
   Send,
-  ArrowLeft,
   X,
   Check,
-  UserCheck,
-  ChevronRight,
   Layers,
   FileCheck,
   MessageSquare,
@@ -28,35 +25,22 @@ import {
   Scale,
   Building,
   FileText,
-  BadgeAlert,
-  ArrowRight,
-  Eye,
   Download,
   ExternalLink,
   Code,
-  FileCode,
-  FileSpreadsheet,
   File,
-  Search,
   Copy,
-  Database,
-  ChevronDown,
-  ChevronUp,
-  Columns,
-  Split,
-  SlidersHorizontal,
   RotateCcw,
-  Filter,
-  Maximize2
 } from 'lucide-react';
 import { useAuth } from '../useAuth';
-import { API_ENDPOINTS,API_HEADER } from '../endpoint';
+import { API_ENDPOINTS, getAPI_HEADER } from '../endpoint';
 import { type VerificationRecord } from './CandidateVerificationForm';
 import {
   getLogoImageData,
   getClientLogoData,
   buildCandidatePdf
 } from './pdf-utils';
+import axios from 'axios';
 
 // Helper to detect if a value is a media, image, data URI, or document URL
 export const isDocumentOrMediaUrl = (val: any): boolean => {
@@ -81,6 +65,8 @@ export const isDocumentOrMediaUrl = (val: any): boolean => {
 // Single API endpoint containing both client requests and contributor records
 const REVIEW_CLIENT_DATA_API_URL =
   (API_ENDPOINTS as any).reviewClientData;
+
+// Facilitator Comments Update API endpoint
 
 export interface FieldVerificationState {
   verified: boolean | null; // true = Yes, false = No, null = unselected
@@ -175,119 +161,11 @@ export const cleanContrDisplayVal = (val: any): string => {
   return s;
 };
 
-// Build the comparison fields list dynamically from API data
+// Build the comparison fields list dynamically from API data - REMOVE STANDARD FIELDS, only use keys from API
 export const getComparisonFields = (clientRec: VerificationRecord | null | undefined, contr: any | null) => {
   const cRec = clientRec || ({} as VerificationRecord);
-  const contrFullName = contr
-    ? [contr.FirstName, contr.MiddleName, contr.LastName].filter(Boolean).join(' ') ||
-      contr.CandidateName ||
-      contr.candidateName ||
-      ''
-    : '';
 
-  const standardFields = [
-    {
-      id: 'candidateName',
-      label: 'Candidate Full Name',
-      contributorVal: contrFullName ? contrFullName : 'Data Not Found',
-      clientVal: cRec.candidateName || '—',
-      icon: User,
-      isDynamic: false
-    },
-    {
-      id: 'employeeId',
-      label: 'Employee Code / ID',
-      contributorVal: cleanContrDisplayVal(contr?.EmployeeCode || contr?.employeeId || contr?.EmpCode),
-      clientVal: cRec.employeeId || '—',
-      icon: Building2,
-      isDynamic: false
-    },
-    {
-      id: 'designation',
-      label: 'Designation / Job Role',
-      contributorVal: cleanContrDisplayVal(contr?.LastPositionHeld || contr?.Designation || contr?.designation),
-      clientVal: cRec.designation || 'Not Provided',
-      icon: Briefcase,
-      isDynamic: false
-    },
-    {
-      id: 'department',
-      label: 'Department',
-      contributorVal: cleanContrDisplayVal(contr?.Department || contr?.department),
-      clientVal: cRec.department || 'Not Provided',
-      icon: Layers,
-      isDynamic: false
-    },
-    {
-      id: 'dateOfJoining',
-      label: 'Date of Joining (DOJ)',
-      contributorVal: cleanContrDisplayVal(contr?.DateOfJoining ? String(contr.DateOfJoining).split('T')[0] : contr?.dateOfJoining),
-      clientVal: cRec.dateOfJoining || 'Not Provided',
-      icon: Calendar,
-      isDynamic: false
-    },
-    {
-      id: 'dateOfLeaving',
-      label: 'Date of Leaving (DOL)',
-      contributorVal: contr
-        ? (contr.DateOfLeaving ? String(contr.DateOfLeaving).split('T')[0] : (contr.IsCurrentlyEmployed ? 'Present / Active' : cleanContrDisplayVal(contr.dateOfLeaving)))
-        : 'Data Not Found',
-      clientVal: cRec.dateOfLeaving || (cRec.isCurrentlyEmployed ? 'Currently Employed' : 'Not Provided'),
-      icon: Calendar,
-      isDynamic: false
-    },
-    {
-      id: 'employmentType',
-      label: 'Employment Status',
-      contributorVal: contr
-        ? cleanContrDisplayVal(contr.EmploymentType || (contr.IsCurrentlyEmployed ? 'Active' : null))
-        : 'Data Not Found',
-      clientVal: cRec.isCurrentlyEmployed ? 'Currently Employed' : 'Ex-Employee',
-      icon: UserCheck,
-      isDynamic: false
-    },
-    {
-      id: 'exitFormalities',
-      label: 'Exit Formalities & Clearance',
-      contributorVal: cleanContrDisplayVal(contr?.ExitFormalities),
-      clientVal: cRec.isCurrentlyEmployed
-        ? 'N/A (Active Employee)'
-        : cRec.remarks
-        ? `Client Note: ${cRec.remarks}`
-        : 'Not Specified',
-      icon: FileCheck,
-      isDynamic: false
-    },
-    {
-      id: 'behaviourIssues',
-      label: 'Disciplinary / Conduct Record',
-      contributorVal: cleanContrDisplayVal(contr?.AnyBehaviourIssue),
-      clientVal: 'No Disciplinary Claims Noted',
-      icon: ShieldCheck,
-      isDynamic: false
-    },
-    {
-      id: 'eligibilityToRehire',
-      label: 'Eligibility to Rehire',
-      contributorVal: cleanContrDisplayVal(contr?.EligibilityToRehire),
-      clientVal: 'Candidate Claimed',
-      icon: CheckCircle2,
-      isDynamic: false
-    },
-    {
-      id: 'contactCredentials',
-      label: 'Work Email & Contact Details',
-      contributorVal:
-        contr && (contr.Email || contr.MobileNo) && contr.Email !== 'NULL'
-          ? `${contr.Email || contr.candidateEmail || 'No Email'} | ${contr.MobileNo || contr.contactNumber || 'No Mobile'}`
-          : 'Data Not Found',
-      clientVal: `${cRec.candidateEmail || 'No Email'} | ${cRec.contactNumber || 'No Mobile'}`,
-      icon: Mail,
-      isDynamic: false
-    }
-  ];
-
-  // Ignored internal keys
+  // Fields to ignore, so only relevant API fields are compared (all API fields except these)
   const IGNORED_KEYS = new Set([
     'id',
     'customfields',
@@ -312,28 +190,6 @@ export const getComparisonFields = (clientRec: VerificationRecord | null | undef
     'verifiercode',
     'verifiercategory',
     'uploadedfilescount',
-    'firstname',
-    'middlename',
-    'lastname',
-    'candidatename',
-    'employeecode',
-    'employeeid',
-    'empcode',
-    'lastpositionheld',
-    'designation',
-    'department',
-    'dateofjoining',
-    'dateofleaving',
-    'iscurrentlyemployed',
-    'employmenttype',
-    'exitformalities',
-    'anybehaviourissue',
-    'eligibilitytorehire',
-    'email',
-    'candidateemail',
-    'mobileno',
-    'contactnumber',
-    'mobile',
     'remarks',
     'clientemail',
     'submittedby',
@@ -342,9 +198,10 @@ export const getComparisonFields = (clientRec: VerificationRecord | null | undef
     'contributor',
     'verifiername',
     'verificationtype'
+    // no field aliases here, so ALL data keys from API included except internal bookkeeping ones
   ]);
 
-  // Aggregate all raw data objects from client and contributor
+  // Gather dynamic fields from all keys in customFields, dynamicData, and root
   const clientRaw: Record<string, any> = {
     ...(cRec.customFields || {}),
     ...(cRec.dynamicData || {}),
@@ -357,6 +214,8 @@ export const getComparisonFields = (clientRec: VerificationRecord | null | undef
     ...(contr || {})
   };
 
+  // Identify the union set of all keys present in either client or contributor records,
+  // but only those not in IGNORED_KEYS
   const allDynamicKeys = new Set<string>();
   Object.keys(clientRaw).forEach((k) => {
     if (!IGNORED_KEYS.has(k.toLowerCase()) && typeof clientRaw[k] !== 'object' && clientRaw[k] !== undefined) {
@@ -382,7 +241,7 @@ export const getComparisonFields = (clientRec: VerificationRecord | null | undef
     };
   });
 
-  return [...standardFields, ...dynamicFields];
+  return dynamicFields;
 };
 
 // Flexible JSON parser to extract Client Claim and Contributor Official Data
@@ -439,43 +298,17 @@ function parseIncomingJson(raw: any): { clientRec: VerificationRecord | null; co
     return { clientRec: null, contrRec: contrObj, rawJson: raw };
   }
 
-  const fullName =
-    [clientObj.FirstName, clientObj.MiddleName, clientObj.LastName].filter(Boolean).join(' ') ||
-    clientObj.candidateName ||
-    clientObj.CandidateName ||
-    clientObj.name ||
-    clientObj.Name ||
-    'Candidate';
-
+  // Don't do data transformation here, just use the API record structure so all fields are preserved and dynamic.
   const clientRec: VerificationRecord = {
-    id: String(clientObj.id || clientObj.Sno || clientObj.RequestId || clientObj.EmployeeCode || 'REC-1'),
+    ...clientObj,
+    id: clientObj.id || clientObj.Sno || clientObj.RequestId || clientObj.EmployeeCode || 'REC-1',
     requestId: clientObj.RequestId || clientObj.requestId || clientObj.OrderID || clientObj.orderId || 'VR-2026',
-    candidateName: fullName,
-    employeeId: String(
-      clientObj.EmployeeCode || clientObj.employeeId || clientObj.empCode || clientObj.EmpCode || clientObj.EmployeeID || '—'
-    ),
-    candidateEmail: clientObj.Email || clientObj.candidateEmail || clientObj.email || '',
-    contactNumber: clientObj.MobileNo || clientObj.contactNumber || clientObj.mobile || '',
-    verifierId: String(clientObj.OrganizationID || clientObj.verifierId || '1'),
-    verifierName: clientObj.Contributor || clientObj.verifierName || clientObj.contributor || 'Registered Enterprise',
-    verifierCategory: 'Master Contributor',
-    verifierCode: clientObj.verifierCode || 'ORG-1',
-    dateOfJoining: clientObj.DateOfJoining ? clientObj.DateOfJoining.split('T')[0] : clientObj.dateOfJoining || '—',
-    dateOfLeaving: clientObj.DateOfLeaving ? clientObj.DateOfLeaving.split('T')[0] : clientObj.dateOfLeaving || 'Present',
-    isCurrentlyEmployed: !clientObj.DateOfLeaving || String(clientObj.DateOfLeaving).toLowerCase() === 'present',
-    designation:
-      clientObj.LastPositionHeld || clientObj.designation || clientObj.Designation || clientObj.Department || '—',
-    department: clientObj.Department || clientObj.department || 'General',
-    verificationType: clientObj.verificationType || 'Employment & Integrity',
-    remarks: clientObj.AnyBehaviourIssue ? `Behaviour: ${clientObj.AnyBehaviourIssue}` : clientObj.remarks || '',
-    uploadedFilesCount: clientObj.LOA || clientObj.loa || clientObj.SupportingDocs ? 1 : 0,
-    submittedBy: clientObj.Clientemail || clientObj.submittedBy || 'Client User',
-    submittedAt: clientObj.CreatedAt
-      ? clientObj.CreatedAt.split('T')[0]
-      : clientObj.submittedAt || new Date().toISOString().split('T')[0],
-    status: (clientObj.Status || clientObj.status || 'Pending') as any,
+    employeeId: clientObj.employeeId || clientObj.EmployeeId || clientObj.EmployeeCode || clientObj.employeeCode || '',
     customFields: clientObj,
-    dynamicData: clientObj
+    dynamicData: clientObj,
+    status: clientObj.Status || clientObj.status || 'Pending'
+    // Additional fields for controlled fields in rest of code (if needed for completeness),
+    // but we don't map static fields anymore.
   };
 
   return { clientRec, contrRec: contrObj, rawJson: raw };
@@ -483,7 +316,7 @@ function parseIncomingJson(raw: any): { clientRec: VerificationRecord | null; co
 
 /**
  * ServiceRequestReview Component
- * Delivers a side-by-side verification review comparing client claims against contributor master records.
+ * Shows only dynamic fields from the API, no standard fields
  */
 const ServiceRequestReview: React.FC<any> = (props) => {
   const navigate = useNavigate();
@@ -558,6 +391,7 @@ const ServiceRequestReview: React.FC<any> = (props) => {
   const [actionStatus, setActionStatus] = useState<VerificationRecord['status'] | 'Found Discrepancy' | string>('Pending');
   const [overallRemarks, setOverallRemarks] = useState<string>('');
   const [isUpdating, setIsUpdating] = useState<boolean>(false);
+  const [isUpdatingComments, setIsUpdatingComments] = useState<boolean>(false);
   const [downloadingPdf, setDownloadingPdf] = useState<boolean>(false);
 
   // UI Preview & Feedback
@@ -625,19 +459,19 @@ const ServiceRequestReview: React.FC<any> = (props) => {
       }
 
       try {
-        const res = await fetch(REVIEW_CLIENT_DATA_API_URL, {
-          method: 'POST',
-          headers: API_HEADER,
-          body: JSON.stringify(payload)
-        });
+        // AXIOS IMPLEMENTATION
+        const res = await axios.post(
+          REVIEW_CLIENT_DATA_API_URL,
+          JSON.stringify(payload),
+          {
+            headers: getAPI_HEADER()
+          }
+        );
 
+        // Note: axios throws for non-2xx responses
         setFetchHttpStatus(res.status);
 
-        if (!res.ok) {
-          throw new Error(`API responded with HTTP ${res.status}: ${res.statusText || 'Server Error'}`);
-        }
-
-        const data = await res.json();
+        const data = res.data;
         setRawApiResponse(data);
         setFetchTimestamp(
           new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
@@ -648,12 +482,24 @@ const ServiceRequestReview: React.FC<any> = (props) => {
           setRecord(parsed.clientRec);
           setContributorData(parsed.contrRec);
           setActionStatus(parsed.clientRec.status || 'Pending');
-          setOverallRemarks(parsed.clientRec.remarks || '');
+          setOverallRemarks(
+            parsed.clientRec.remarks ||
+            (parsed.clientRec as any).FacilitatorComments ||
+            (parsed.clientRec as any).facilitatorComments ||
+            ''
+          );
         } else {
           setFetchError('No candidate verification record found in API response.');
         }
       } catch (err: any) {
-        setFetchError(err?.message || 'Failed to fetch review data from API.');
+        setFetchHttpStatus(err?.response?.status ?? null);
+        setFetchError(
+          (
+            err.response?.data?.message ||
+            err?.message ||
+            'Failed to fetch review data from API.'
+          )
+        );
       } finally {
         setLoadingRecord(false);
       }
@@ -679,7 +525,12 @@ const ServiceRequestReview: React.FC<any> = (props) => {
         setRecord(parsed.clientRec);
         setContributorData(parsed.contrRec);
         setActionStatus(parsed.clientRec.status || 'Pending');
-        setOverallRemarks(parsed.clientRec.remarks || '');
+        setOverallRemarks(
+          parsed.clientRec.remarks ||
+          (parsed.clientRec as any).FacilitatorComments ||
+          (parsed.clientRec as any).facilitatorComments ||
+          ''
+        );
         setLoadingRecord(false);
 
         // If directJson did not include contributor master records, query live API
@@ -694,13 +545,12 @@ const ServiceRequestReview: React.FC<any> = (props) => {
       }
     }
 
-    // Otherwise fetch live from API using contributor and employeeCode
-    const contr = contributorFromProps || (location.state as any)?.contributor || 'Securitas';
-    const empCode = employeeCodeFromProps || selectedRecordId || 'C007645';
+    const contr = contributorFromProps || (location.state as any)?.contributor;
+    const empCode = employeeCodeFromProps || selectedRecordId ;
     fetchReviewClientData(contr, empCode);
   }, [contributorFromProps, employeeCodeFromProps, selectedRecordId, props.data, props.record, location.state, fetchReviewClientData]);
 
-  // Comparison fields builder
+  // Only DYNAMIC FIELDS from API are shown; no standard static fields
   const comparisonFields = useMemo(() => {
     if (!record) return [];
     return getComparisonFields(record, contributorData);
@@ -842,92 +692,147 @@ const ServiceRequestReview: React.FC<any> = (props) => {
         Status: status,
         DownloadStatus: downloadStatus,
       };
-      console.log(payload)
-      const res = await fetch(API_ENDPOINTS.UpdateFinalReport, {
-        method: 'POST',
-        headers: API_HEADER,
-        body: JSON.stringify(payload),
-      });
-      if (!res.ok) {
-        const errMsg = await res.text();
-        throw new Error(`UpdateFinalReport API failed: ${res.status} ${errMsg}`);
-      }
-      return await res.json();
+      console.log(payload);
+      // axios implementation
+      const res = await axios.post(
+        API_ENDPOINTS.UpdateFinalReport,
+        JSON.stringify(payload),
+        {
+          headers: getAPI_HEADER()
+        }
+      );
+      // axios throws for bad responses
+      return res.data;
     } catch (err: any) {
       throw err;
     }
   };
   // --- End: UpdateFinalReport Helper ---
 
-  // Submit Final Review Decision (general/local update)
+  // Helper to extract resolved employeeCode from record, contributor data, props, or state
+  const getResolvedEmployeeCode = useCallback((): string => {
+    return (
+      (record as any)?.EmployeeCode ||
+      (record as any)?.employeeCode ||
+      (record?.employeeId && record.employeeId !== '—' ? record.employeeId : '') ||
+      (contributorData && (contributorData.EmployeeCode || contributorData.employeeId || contributorData.empCode)) ||
+      employeeCodeFromProps ||
+      selectedRecordId ||
+      ''
+    );
+  }, [record, contributorData, employeeCodeFromProps, selectedRecordId]);
+
+  // Helper to call FacilitatorCommentsUpdate endpoint
+  const updateFacilitatorCommentsApi = async (empCode: string, comments: string) => {
+    if (!empCode) return false;
+    try {
+      const payload = {
+        employeeCode: empCode,
+        facilitatorComments: comments ?? ''
+      };
+      await axios.post(
+        API_ENDPOINTS.FacilitatorCommentsUpdate,
+        JSON.stringify(payload),
+        {
+          headers: getAPI_HEADER()
+        }
+      );
+      return true;
+    } catch (err: any) {
+      console.error('[ServiceRequestReview] FacilitatorCommentsUpdate failed:', err);
+      return false;
+    }
+  };
+
+  // Direct handler to update comments on the basis of employeeCode
+  const handleUpdateCommentsOnly = async () => {
+    const employeeCode = getResolvedEmployeeCode();
+    if (!employeeCode) {
+      showToast('Employee Code is missing. Cannot update facilitator comments.', 'error');
+      return;
+    }
+
+    setIsUpdatingComments(true);
+    try {
+      const payload = {
+        employeeCode,
+        facilitatorComments: overallRemarks || ''
+      };
+      await axios.post(
+        API_ENDPOINTS.FacilitatorCommentsUpdate,
+        JSON.stringify(payload),
+        {
+          headers: getAPI_HEADER()
+        }
+      );
+      showToast(`Facilitator comments updated for Employee ${employeeCode}!`, 'success');
+      setRecord((prev) =>
+        prev
+          ? {
+              ...prev,
+              remarks: overallRemarks,
+              FacilitatorComments: overallRemarks
+            }
+          : null
+      );
+    } catch (err: any) {
+      showToast(
+        `Failed to update comments: ${err?.response?.data?.message || err?.message || 'Network error'}`,
+        'error'
+      );
+    } finally {
+      setIsUpdatingComments(false);
+    }
+  };
+
+  // Submit Final Review Decision (general/local update + FacilitatorCommentsUpdate)
   const handleSaveVerification = async () => {
     if (!record) return;
-    setIsUpdating(true);
-
-    const updatePayload = {
-      requestId: record.requestId || selectedRecordId,
-      EmployeeCode: record.employeeId,
-      status: actionStatus,
-      Status: actionStatus,
-      remarks: overallRemarks,
-      fieldChecks,
-      verifiedBy: user?.username || user?.EmailID,
-      verifiedAt: new Date().toISOString()
-    };
-
-    try {
-      const updateUrl = (API_ENDPOINTS as any).clientDocumentUpdate;
-      await fetch(updateUrl, {
-        method: 'POST',
-        headers: API_HEADER,
-        body: JSON.stringify(updatePayload)
-      });
-      showToast(`Verification decision recorded as "${actionStatus}"!`, 'success');
-      setRecord((prev) =>
-        prev
-          ? { ...prev, status: actionStatus as VerificationRecord['status'], remarks: overallRemarks }
-          : null
-      );
-    } catch {
-      showToast(`Verification decision updated locally as "${actionStatus}".`, 'success');
-      setRecord((prev) =>
-        prev
-          ? { ...prev, status: actionStatus as VerificationRecord['status'], remarks: overallRemarks }
-          : null
-      );
-    } finally {
-      setIsUpdating(false);
+    const employeeCode = getResolvedEmployeeCode();
+    if (!employeeCode) {
+      showToast('Employee Code is missing. Cannot submit the verification decision.', 'error');
+      return;
     }
-  };
 
-  // Approve & Verify Handler (calls UpdateFinalReport API)
-  const handleApproveAndVerify = async () => {
-    if (!record) return;
     setIsUpdating(true);
 
-    const contributor = contributorFromProps || record.verifierName || '';
-    const employeeCode = record.employeeId || '';
     try {
+      const contributor = contributorFromProps || record.verifierName || '';
+      if (!contributor) {
+        showToast('Contributor is missing. Cannot submit the verification decision.', 'error');
+        return;
+      }
+
+      const apiStatus = actionStatus === 'Verified' ? 'Approved' : actionStatus;
+      const downloadStatus = actionStatus === 'Appeal' ? 0 : 1;
       await updateFinalReport({
         contributor,
         employeeCode,
-        status: 'Approved',
-        downloadStatus: 1,
+        status: apiStatus,
+        downloadStatus,
       });
-      setActionStatus('Verified');
-      showToast('Record marked as Approved/Verified and API updated.', 'success');
+
+      const commentsUpdated = await updateFacilitatorCommentsApi(employeeCode, overallRemarks || '');
       setRecord((prev) =>
         prev
           ? {
               ...prev,
-              status: 'Verified',
-              remarks: overallRemarks
+              status: actionStatus as VerificationRecord['status'],
+              remarks: overallRemarks,
+              FacilitatorComments: overallRemarks
             }
           : null
       );
+      showToast(
+        commentsUpdated
+          ? `Verification decision recorded as "${actionStatus}"!`
+          : `Decision "${actionStatus}" recorded, but facilitator comments could not be updated.`,
+        commentsUpdated ? 'success' : 'info'
+      );
+      navigate('/ServiceRequest');
     } catch (err: any) {
       showToast(
-        `Failed to update "Approved" status via API - ${err?.message || 'Network error'}`,
+        `Failed to submit verification decision: ${err?.response?.data?.message || err?.message || 'Network error'}`,
         'error'
       );
     } finally {
@@ -935,82 +840,23 @@ const ServiceRequestReview: React.FC<any> = (props) => {
     }
   };
 
-  // Reject Request Handler (calls UpdateFinalReport API)
-  const handleRejectRequest = async () => {
+  // Verdict buttons stage a decision locally; the submit action persists it.
+  const handleApproveAndVerify = () => {
     if (!record) return;
-    setIsUpdating(true);
-
-    const contributor = contributorFromProps || record.verifierName || '';
-    const employeeCode = record.employeeId || '';
-    try {
-      await updateFinalReport({
-        contributor,
-        employeeCode,
-        status: 'Rejected',
-        downloadStatus: 1,
-      });
-      setActionStatus('Rejected');
-      showToast('Record marked as Rejected and API updated.', 'success');
-      setRecord((prev) =>
-        prev
-          ? {
-              ...prev,
-              status: 'Rejected',
-              remarks: overallRemarks
-            }
-          : null
-      );
-    } catch (err: any) {
-      showToast(
-        `Failed to update "Rejected" status via API - ${err?.message || 'Network error'}`,
-        'error'
-      );
-    } finally {
-      setIsUpdating(false);
-    }
+    setActionStatus('Verified');
+    showToast('Approve & Verify selected. Click Submit Verification Decision to save it.', 'info');
   };
 
-  // Found Discrepancy Handler (calls UpdateFinalReport API)
-  const handleMarkDiscrepancy = async () => {
+  const handleRejectRequest = () => {
     if (!record) return;
-    setIsUpdating(true);
+    setActionStatus('Rejected');
+    showToast('Reject Request selected. Click Submit Verification Decision to save it.', 'info');
+  };
 
-    const contributor = contributorFromProps || record.verifierName || '';
-    const employeeCode = record.employeeId || '';
-    try {
-      await updateFinalReport({
-        contributor,
-        employeeCode,
-        status: 'Found Discrepancy',
-        downloadStatus: 1,
-      });
-      setActionStatus('Found Discrepancy');
-      showToast('Record marked as Found Discrepancy and API updated.', 'info');
-      setRecord((prev) =>
-        prev
-          ? {
-              ...prev,
-              status: 'Found Discrepancy' as any,
-              remarks: overallRemarks
-            }
-          : null
-      );
-    } catch {
-      // Best effort update
-      setActionStatus('Found Discrepancy');
-      showToast('Record marked as Found Discrepancy locally.', 'info');
-      setRecord((prev) =>
-        prev
-          ? {
-              ...prev,
-              status: 'Found Discrepancy' as any,
-              remarks: overallRemarks
-            }
-          : null
-      );
-    } finally {
-      setIsUpdating(false);
-    }
+  const handleMarkDiscrepancy = () => {
+    if (!record) return;
+    setActionStatus('Found Discrepancy');
+    showToast('Found Discrepancy selected. Click Submit Verification Decision to save it.', 'info');
   };
 
   // Download Dynamic Verification Report PDF Handler
@@ -1073,12 +919,13 @@ const ServiceRequestReview: React.FC<any> = (props) => {
   // Open Appeal Email Composer
   const handleOpenAppealModal = () => {
     if (!record) return;
-    const contributorName = contributorFromProps || record.verifierName || 'Contributor HR';
-    const candidateName = record.candidateName || 'Candidate';
-    const employeeCode = record.employeeId || '—';
-    const reqId = record.requestId || record.id || 'REQ-01';
-    const reviewerName = user?.username || user?.EmailID || 'Worktrail Reviewer';
-    const reviewerEmail = user?.EmailID || user?.EmailID || 'reviewer@worktrail.ai';
+    const contributorName = contributorFromProps || record.verifierName;
+    // Note: fallback fields for below are left for completeness though most will be absent if you only use dynamic API fields
+    const candidateName = record.candidateName ;
+    const employeeCode = record.employeeId  ;
+    const reqId = record.requestId || record.id ;
+    const reviewerName = user?.username || user?.EmailID ;
+    const reviewerEmail = user?.EmailID ;
 
     // Find contributor contact email if available
     const contrEmail =
@@ -1096,9 +943,6 @@ Re: Official Employment Verification Records Request
 Candidate Name: ${candidateName}
 Employee Code / ID: ${employeeCode}
 Reference Request ID: ${reqId}
-Department Claimed: ${record.department || 'Not Specified'}
-Designation Claimed: ${record.designation || 'Not Specified'}
-Claimed Period of Employment: ${record.dateOfJoining || '—'} to ${record.dateOfLeaving || 'Present'}
 
 During our background verification review on Worktrail, official contributor records were not found for this candidate ("Data Not Found").
 
@@ -1129,24 +973,8 @@ Platform: Worktrail Background Verification System`;
 
       // Launch default email client
       window.location.href = mailtoUrl;
-
-      // Update backend status to Appeal (downloadStatus: 0)
-      const contributor = contributorFromProps || record.verifierName || '';
-      const employeeCode = record.employeeId || '';
-      if (contributor && employeeCode) {
-        try {
-          await updateFinalReport({
-            contributor,
-            employeeCode,
-            status: 'Appeal',
-            downloadStatus: 0,
-          });
-        } catch {
-          // Status update is best effort
-        }
-      }
-
-      showToast('Email client launched! Appeal recorded successfully.', 'success');
+      setActionStatus('Appeal');
+      showToast('Email client launched. Appeal selected; click Submit Verification Decision to save the status.', 'info');
       setIsAppealModalOpen(false);
     } catch (err: any) {
       showToast(`Error launching email client: ${err?.message || 'Failed to open mail client'}`, 'error');
@@ -1155,7 +983,7 @@ Platform: Worktrail Background Verification System`;
     }
   };
 
-  // Detected Document / LOA
+  // Detected Document / LOA: just include any doc-related keys that might exist in dynamic fields
   const detectedDoc = useMemo(() => {
     if (!record) return null;
     const raw: any = {
@@ -1180,7 +1008,7 @@ Platform: Worktrail Background Verification System`;
     if (val && typeof val === 'string' && val.trim().length > 0) {
       return {
         url: val.trim(),
-        title: `${record.candidateName} - Letter of Authorization / Verification Document`
+        title: 'Letter of Authorization / Verification Document'
       };
     }
     return null;
@@ -1816,41 +1644,54 @@ Platform: Worktrail Background Verification System`;
                       className="w-full p-3 bg-slate-50 border border-slate-200 rounded-2xl text-xs sm:text-sm text-slate-800 placeholder-slate-400 outline-none focus:border-[#0680A6] focus:bg-white transition-all"
                     />
 
-                    {/* Quick Remark Preset Pills */}
-                    <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px]">
-                      <span className="text-slate-400 font-medium mr-1">Quick remark presets:</span>
+                    {/* Quick Remark Preset Pills & Update Comments Button */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px]">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-slate-400 font-medium mr-1">Quick remark presets:</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const r = 'All employment credentials verified and match official records with no flags.';
+                            setOverallRemarks(r);
+                            if (record) setRecord((prev) => (prev ? { ...prev, remarks: r } : null));
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 transition-colors cursor-pointer"
+                        >
+                          Verified Clean Match
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const r = 'Discrepancy identified between claimed attributes and official contributor records.';
+                            setOverallRemarks(r);
+                            if (record) setRecord((prev) => (prev ? { ...prev, remarks: r } : null));
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-orange-50 hover:bg-orange-100 text-orange-800 border border-orange-200 transition-colors cursor-pointer"
+                        >
+                          Discrepancy Found
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const r = 'Candidate verification rejected due to unverified employment claims.';
+                            setOverallRemarks(r);
+                            if (record) setRecord((prev) => (prev ? { ...prev, remarks: r } : null));
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 transition-colors cursor-pointer"
+                        >
+                          Rejected Claims
+                        </button>
+                      </div>
+
                       <button
                         type="button"
-                        onClick={() => {
-                          const r = 'All employment credentials verified and match official records with no flags.';
-                          setOverallRemarks(r);
-                          if (record) setRecord((prev) => (prev ? { ...prev, remarks: r } : null));
-                        }}
-                        className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 transition-colors cursor-pointer"
+                        onClick={handleUpdateCommentsOnly}
+                        disabled={isUpdatingComments}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 text-[#0680A6] border border-sky-200 text-xs font-bold transition-all cursor-pointer disabled:opacity-50"
+                        title="Update facilitator comments for this employee code"
                       >
-                        Verified Clean Match
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const r = 'Discrepancy identified between claimed attributes and official contributor records.';
-                          setOverallRemarks(r);
-                          if (record) setRecord((prev) => (prev ? { ...prev, remarks: r } : null));
-                        }}
-                        className="px-2.5 py-1 rounded-lg bg-orange-50 hover:bg-orange-100 text-orange-800 border border-orange-200 transition-colors cursor-pointer"
-                      >
-                        Discrepancy Found
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const r = 'Candidate verification rejected due to unverified employment claims.';
-                          setOverallRemarks(r);
-                          if (record) setRecord((prev) => (prev ? { ...prev, remarks: r } : null));
-                        }}
-                        className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 transition-colors cursor-pointer"
-                      >
-                        Rejected Claims
+                        <MessageSquare className={`w-3.5 h-3.5 ${isUpdatingComments ? 'animate-spin' : ''}`} />
+                        <span>{isUpdatingComments ? 'Updating Comments...' : 'Update Comments'}</span>
                       </button>
                     </div>
                   </div>
@@ -1898,13 +1739,14 @@ Platform: Worktrail Background Verification System`;
 
                       <button
                         type="button"
-                        onClick={handleSaveVerification}
+                        onClick={() => void handleSaveVerification()}
                         disabled={isUpdating}
                         className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-gradient-to-r from-[#10B981] to-[#5850EC] hover:bg-[#0680A6] text-white text-xs font-bold tracking-wide uppercase transition-all shadow-md cursor-pointer disabled:opacity-50"
                       >
                         <ShieldCheck className={`w-4 h-4 ${isUpdating ? 'animate-spin' : ''}`} />
                         <span>{isUpdating ? 'Recording Verdict...' : 'Submit Verification Decision'}</span>
                       </button>
+                 
                     </div>
                   </div>
                 </div>

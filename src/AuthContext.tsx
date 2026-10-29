@@ -1,4 +1,5 @@
-import { useState, useEffect, useRef, type ReactNode } from 'react'
+import { useState, useEffect, useRef, useCallback, type ReactNode } from 'react'
+import axios from 'axios'
 import { API_ENDPOINTS } from './endpoint'
 import {
   AuthContext,
@@ -8,10 +9,17 @@ import {
   CONTRIBUTORUSER_MENU,
   CONTRIBUTORADMIN_MENU,
   CLIENT_MENU,
+  SESSION_TIMEOUT_MS,
+  SESSION_WARNING_MS,
+  USER_STORAGE_KEY,
+  TOKEN_STORAGE_KEY,
+  LAST_ACTIVITY_KEY,
+  SESSION_EXPIRED_KEY,
+  parseJwtPayload,
   type AuthUser,
   type LoginResult
-
 } from './auth-context'
+
 
 // Helper to map user types to their corresponding menus
 const MENU_MAP: Record<string, any> = {
@@ -34,9 +42,6 @@ type LoginResponse = {
   user?: AuthUser
 }
 
-const USER_STORAGE_KEY = 'worktrail_user'
-const TOKEN_STORAGE_KEY = 'worktrail_token'
-
 function getMenuForUserType(usertype: string) {
   const ut = (usertype || '').toLowerCase().trim().replace(/[\s_-]+/g, '')
   if (ut.includes('superadmin')) return SUPERADMIN_MENU
@@ -50,7 +55,18 @@ function getMenuForUserType(usertype: string) {
 
 function readStoredUser(): AuthUser | null {
   const storedUser = localStorage.getItem(USER_STORAGE_KEY)
-  if (!storedUser) return null
+  const storedToken = localStorage.getItem(TOKEN_STORAGE_KEY)
+  if (!storedUser || !storedToken) return null
+
+  // Check if session has exceeded 10 minutes of inactivity
+  const lastActivity = Number(localStorage.getItem(LAST_ACTIVITY_KEY) || '0')
+  if (lastActivity && Date.now() - lastActivity > SESSION_TIMEOUT_MS) {
+    localStorage.removeItem(USER_STORAGE_KEY)
+    localStorage.removeItem(TOKEN_STORAGE_KEY)
+    localStorage.removeItem(LAST_ACTIVITY_KEY)
+    return null
+  }
+
   try {
     const raw = JSON.parse(storedUser)
     const storedEmail = localStorage.getItem('worktrail_client_email') || ''
@@ -63,7 +79,7 @@ function readStoredUser(): AuthUser | null {
       (raw.Usertype?.toLowerCase() === 'client' ? 'Client.worktrial@Securitas-india.com' : '')
     const user = normalizeAuthUser(raw, raw, fallback) || (raw as AuthUser)
     const isActive = String(user.activestatus ?? '1') === '1'
-    return isActive && Boolean(localStorage.getItem(TOKEN_STORAGE_KEY)) ? user : null
+    return isActive ? user : null
   } catch {
     localStorage.removeItem(USER_STORAGE_KEY)
     return null
@@ -72,7 +88,13 @@ function readStoredUser(): AuthUser | null {
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(readStoredUser)
-  const [token, setToken] = useState<string | null>(() => localStorage.getItem(TOKEN_STORAGE_KEY))
+  const [token, setToken] = useState<string | null>(() => {
+    const lastActivity = Number(localStorage.getItem(LAST_ACTIVITY_KEY) || '0')
+    if (lastActivity && Date.now() - lastActivity > SESSION_TIMEOUT_MS) {
+      return null
+    }
+    return localStorage.getItem(TOKEN_STORAGE_KEY)
+  })
   
   const rawUserType = user?.Usertype || (user as any)?.UserType || (user as any)?.role || (user as any)?.usertype || ''
   
@@ -86,6 +108,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setMenu(getMenuForUserType(rawUserType))
     }
   }, [rawUserType])
+
+  // 10-Minute Inactivity Session State (600 seconds)
+  const [remainingSeconds, setRemainingSeconds] = useState(() => {
+    const last = Number(localStorage.getItem(LAST_ACTIVITY_KEY) || Date.now())
+    const elapsed = Date.now() - last
+    return Math.max(0, Math.ceil((SESSION_TIMEOUT_MS - elapsed) / 1000))
+  })
+  const [isExpiringSoon, setIsExpiringSoon] = useState(false)
+
   const [isLoading, setIsLoading] = useState(false)
   const isMenuLoading = false
   const menuError = ''
@@ -93,6 +124,72 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const loginInFlight = useRef(false)
   const verifyInFlight = useRef(false)
+  const lastRecordedRef = useRef<number>(Date.now())
+
+  const resetInactivityTimer = useCallback(() => {
+    const now = Date.now()
+    lastRecordedRef.current = now
+    try {
+      localStorage.setItem(LAST_ACTIVITY_KEY, String(now))
+    } catch {}
+    setIsExpiringSoon(false)
+    setRemainingSeconds(Math.ceil(SESSION_TIMEOUT_MS / 1000))
+  }, [])
+
+  const tokenRefreshInFlight = useRef(false)
+  const lastRefreshCallRef = useRef<number>(Date.now())
+
+  const extendSession = useCallback(async () => {
+    resetInactivityTimer()
+    const currentToken = token || localStorage.getItem(TOKEN_STORAGE_KEY)
+    if (!currentToken || tokenRefreshInFlight.current) return
+
+    tokenRefreshInFlight.current = true
+    try {
+      const res = await fetch(API_ENDPOINTS.auth.refresh, {
+        method: 'POST',
+        headers: {
+          APIKEY: 'Securitas@#!1234',
+          Authorization: `Bearer ${currentToken}`
+        }
+      })
+      if (res.ok) {
+        const data = await res.json()
+        if (data?.token) {
+          lastRefreshCallRef.current = Date.now()
+          setToken(data.token)
+          localStorage.setItem(TOKEN_STORAGE_KEY, data.token)
+          localStorage.setItem(LAST_ACTIVITY_KEY, String(Date.now()))
+          setIsExpiringSoon(false)
+          setRemainingSeconds(Math.ceil(SESSION_TIMEOUT_MS / 1000))
+        }
+      }
+    } catch (err) {
+      console.warn('Failed to extend session:', err)
+    } finally {
+      tokenRefreshInFlight.current = false
+    }
+  }, [resetInactivityTimer, token])
+
+  const handleUserActivity = useCallback(() => {
+    const now = Date.now()
+    if (now - lastRecordedRef.current > 1500) {
+      resetInactivityTimer()
+
+      // Sliding session keepalive: check if token has less than 5 minutes remaining
+      const currentToken = token || localStorage.getItem(TOKEN_STORAGE_KEY)
+      if (currentToken && now - lastRefreshCallRef.current > 45 * 1000) {
+        const payload = parseJwtPayload(currentToken)
+        if (payload?.exp) {
+          const expMs = payload.exp * 1000
+          if (expMs - now < 5 * 60 * 1000) {
+            extendSession()
+          }
+        }
+      }
+    }
+  }, [resetInactivityTimer, token, extendSession])
+
 
   const login = async (
     emailId: string,
@@ -124,17 +221,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           body: loginPayload,
         })
       }
-      let result = await fetch(API_ENDPOINTS.auth.login, {
-        method: 'POST',
-        headers: { APIKEY: 'Securitas@#!1234', 'Content-Type': 'application/json' },
-        body: JSON.stringify(loginPayload),
-      })
-      let responseText = await result.text()
-      let responseData: unknown
+      let result, responseText, responseData: unknown
+
       try {
-        responseData = JSON.parse(responseText)
-      } catch {
-        responseData = { message: responseText }
+        result = await axios.post(
+          API_ENDPOINTS.auth.login,
+          loginPayload,
+          {
+            headers: { APIKEY: 'Securitas@#!1234', 'Content-Type': 'application/json' },
+            validateStatus: () => true // Always resolve, we'll check status
+          }
+        )
+        responseText = typeof result.data === 'string' ? result.data : JSON.stringify(result.data)
+        responseData = result.data
+      } catch (err: any) {
+        // Properly handle axios errors that have no response
+        if (err.response) {
+          responseText = typeof err.response.data === 'string' ? err.response.data : JSON.stringify(err.response.data)
+          responseData = err.response.data
+        } else {
+          responseData = { message: err.message }
+          responseText = err.message
+        }
+        result = { status: err.response?.status ?? 0, ok: false }
       }
 
       if (import.meta.env.DEV) console.log('[Login API] Response:', responseData)
@@ -167,7 +276,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       // 2. Only if NOT an OTP dispatch and primary endpoint returned an internal server error / 404, try altEndpoint
       const isFailedOrServerError =
-        !result.ok ||
+        (result.status !== 200 && result.status !== 201) ||
         (typeof responseData === 'object' &&
           responseData !== null &&
           (responseData as any).loginStatus === false &&
@@ -180,34 +289,46 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (import.meta.env.DEV) {
             console.log('[Login API] Attempting fallback endpoint:', altEndpoint)
           }
-          const altResult = await fetch(altEndpoint, {
-            method: 'POST',
-            headers: { APIKEY: 'Securitas@#!1234', 'Content-Type': 'application/json' },
-            body: JSON.stringify(loginPayload),
-          })
-          const altText = await altResult.text()
+
+          let altResult, altText, altData
           try {
-            const altData = JSON.parse(altText)
-            const altMsg = (typeof altData?.message === 'string' ? altData.message : '') || ''
-            if (/otp/i.test(altMsg) || altData?.otpRequired) {
-              return {
-                otpRequired: true,
-                message: altMsg || 'A login OTP was sent to your email.'
+            altResult = await axios.post(
+              altEndpoint,
+              loginPayload,
+              {
+                headers: { APIKEY: 'Securitas@#!1234', 'Content-Type': 'application/json' },
+                validateStatus: () => true
               }
+            )
+            altText = typeof altResult.data === 'string' ? altResult.data : JSON.stringify(altResult.data)
+            altData = altResult.data
+          } catch (altErr: any) {
+            if (altErr.response) {
+              altText = typeof altErr.response.data === 'string' ? altErr.response.data : JSON.stringify(altErr.response.data)
+              altData = altErr.response.data
+            } else {
+              altText = altErr.message
+              altData = { message: altErr.message }
             }
-            if (altResult.ok && (altData.loginStatus === true || altData.token)) {
-              result = altResult
-              responseData = altData
+            altResult = { status: altErr.response?.status ?? 0, ok: false }
+          }
+          const altMsg = (typeof altData?.message === 'string' ? altData.message : '') || ''
+          if (/otp/i.test(altMsg) || altData?.otpRequired) {
+            return {
+              otpRequired: true,
+              message: altMsg || 'A login OTP was sent to your email.'
             }
-          } catch {
-            // Keep primary response
+          }
+          if ((altResult.status === 200 || altResult.status === 201) && (altData.loginStatus === true || altData.token)) {
+            result = altResult
+            responseData = altData
           }
         } catch {
           // Keep primary response
         }
       }
 
-      if (!result.ok || data.loginStatus !== true || !data.token || !data.user) {
+      if ((result.status !== 200 && result.status !== 201) || data.loginStatus !== true || !data.token || !data.user) {
         const rawMsg = data.message || `Login failed (${result.status})`
         if (rawMsg.toLowerCase().includes('internal server error')) {
           throw new Error('Invalid user credentials or account not found. Please check your User ID / Email and password.')
@@ -226,6 +347,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setToken(data.token)
       localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(data.user))
       localStorage.setItem(TOKEN_STORAGE_KEY, data.token)
+      localStorage.setItem(LAST_ACTIVITY_KEY, String(Date.now()))
+      localStorage.removeItem(SESSION_EXPIRED_KEY)
+      sessionStorage.removeItem(SESSION_EXPIRED_KEY)
+      setRemainingSeconds(Math.ceil(SESSION_TIMEOUT_MS / 1000))
+      setIsExpiringSoon(false)
       return { user: data.user, otpRequired: false }
     } catch (requestError) {
       const message = requestError instanceof Error ? requestError.message : 'Unable to connect to the login service.'
@@ -277,28 +403,38 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (import.meta.env.DEV) {
             console.log('[Verify Login OTP API] Trying endpoint:', endpoint)
           }
-          const res = await fetch(endpoint, {
-            method: 'POST',
-            headers: { APIKEY: 'Securitas@#!1234', 'Content-Type': 'application/json' },
-            body: JSON.stringify(otpPayload),
-          })
-
-          const text = await res.text()
+          let res, text, json: any
+          try {
+            res = await axios.post(
+              endpoint,
+              otpPayload,
+              {
+                headers: { APIKEY: 'Securitas@#!1234', 'Content-Type': 'application/json' },
+                validateStatus: () => true
+              }
+            )
+            text = typeof res.data === 'string' ? res.data : JSON.stringify(res.data)
+            json = res.data
+          } catch (err: any) {
+            if (err.response) {
+              text = typeof err.response.data === 'string' ? err.response.data : JSON.stringify(err.response.data)
+              json = err.response.data
+            } else {
+              text = err.message
+              json = { message: err.message }
+            }
+            res = { status: err.response?.status ?? 0 }
+          }
+          
           // Skip if endpoint does not exist (Express HTML "Cannot POST ...")
           if (res.status === 404 || text.includes('Cannot POST') || text.includes('<!DOCTYPE html>')) {
             continue
           }
 
-          let json: any
-          try {
-            json = JSON.parse(text)
-          } catch {
-            json = { message: text }
-          }
-
           if (import.meta.env.DEV) {
             console.log('[Verify Login OTP API] Response from', endpoint, ':', json)
           }
+          console.log(json.token)
 
           const parsed = getLoginResponse(json, cleanIdentifier)
 
@@ -351,6 +487,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setToken(receivedToken)
       localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(verifiedUser))
       localStorage.setItem(TOKEN_STORAGE_KEY, receivedToken)
+      localStorage.setItem(LAST_ACTIVITY_KEY, String(Date.now()))
+      localStorage.removeItem(SESSION_EXPIRED_KEY)
+      sessionStorage.removeItem(SESSION_EXPIRED_KEY)
+      setRemainingSeconds(Math.ceil(SESSION_TIMEOUT_MS / 1000))
+      setIsExpiringSoon(false)
       return verifiedUser
     } catch (requestError) {
       const message = requestError instanceof Error ? requestError.message : 'Invalid or expired verification code.'
@@ -362,13 +503,148 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }
 
-  const logout = () => {
+  const logout = useCallback((dueToInactivity: boolean = false) => {
+    // 1. Call backend logout endpoint asynchronously with token
+    const currentToken = token || localStorage.getItem(TOKEN_STORAGE_KEY)
+    if (currentToken) {
+      fetch(API_ENDPOINTS.auth.logout, {
+        method: 'POST',
+        headers: {
+          APIKEY: 'Securitas@#!1234',
+          Authorization: `Bearer ${currentToken}`
+        }
+      }).catch(() => {})
+    }
+
+    // 2. Clear state
     setUser(null)
     setToken(null)
     setMenu([])
-    localStorage.removeItem(USER_STORAGE_KEY)
-    localStorage.removeItem(TOKEN_STORAGE_KEY)
-  }
+    setIsExpiringSoon(false)
+    setRemainingSeconds(Math.ceil(SESSION_TIMEOUT_MS / 1000))
+
+    // 3. Clear storage
+    try {
+      localStorage.removeItem(USER_STORAGE_KEY)
+      localStorage.removeItem(TOKEN_STORAGE_KEY)
+      localStorage.removeItem(LAST_ACTIVITY_KEY)
+      localStorage.removeItem('worktrail_client_email')
+      localStorage.removeItem('worktrail_temp_user')
+      if (dueToInactivity) {
+        sessionStorage.setItem(SESSION_EXPIRED_KEY, '1')
+        localStorage.setItem(SESSION_EXPIRED_KEY, String(Date.now()))
+        if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/login')) {
+          window.location.href = '/login?sessionExpired=true'
+        }
+      } else {
+        localStorage.removeItem(SESSION_EXPIRED_KEY)
+        sessionStorage.removeItem(SESSION_EXPIRED_KEY)
+        if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/login')) {
+          window.location.href = '/login'
+        }
+      }
+    } catch {}
+  }, [token])
+
+  // Active Session and Inactivity Tracking Effect (10-minute timeout with sliding keepalive)
+  useEffect(() => {
+    if (!user || !token) {
+      setIsExpiringSoon(false)
+      return
+    }
+
+    // Initialize activity if missing
+    if (!localStorage.getItem(LAST_ACTIVITY_KEY)) {
+      localStorage.setItem(LAST_ACTIVITY_KEY, String(Date.now()))
+    }
+
+    // Listen to all user activity events across the application
+    const events = ['mousemove', 'mousedown', 'keydown', 'scroll', 'touchstart', 'click']
+    events.forEach((evt) => window.addEventListener(evt, handleUserActivity, { passive: true }))
+
+    // Sync activity & token across browser tabs
+    const handleStorageChange = (e: StorageEvent) => {
+      if (e.key === LAST_ACTIVITY_KEY && e.newValue) {
+        const remoteTime = Number(e.newValue)
+        lastRecordedRef.current = remoteTime
+        const elapsed = Date.now() - remoteTime
+        setRemainingSeconds(Math.max(0, Math.ceil((SESSION_TIMEOUT_MS - elapsed) / 1000)))
+        setIsExpiringSoon(elapsed >= SESSION_TIMEOUT_MS - SESSION_WARNING_MS)
+      }
+      if (e.key === TOKEN_STORAGE_KEY) {
+        if (!e.newValue) {
+          // User logged out in another tab
+          setUser(null)
+          setToken(null)
+          setMenu([])
+        } else if (e.newValue !== token) {
+          // Token refreshed in another tab
+          setToken(e.newValue)
+          lastRefreshCallRef.current = Date.now()
+        }
+      }
+      if (e.key === SESSION_EXPIRED_KEY && e.newValue) {
+        logout(true)
+      }
+    }
+    window.addEventListener('storage', handleStorageChange)
+
+    // Listen for custom session-expired event dispatched by endpoint.tsx interceptor
+    const handleCustomExpired = () => {
+      logout(true)
+    }
+    window.addEventListener('worktrail-session-expired', handleCustomExpired)
+
+    // Listen for custom token refreshed event dispatched by endpoint.tsx / axios interceptors
+    const handleTokenRefreshed = (e: Event) => {
+      const newToken = (e as CustomEvent).detail?.token
+      if (newToken && typeof newToken === 'string') {
+        setToken(newToken)
+        lastRefreshCallRef.current = Date.now()
+        setIsExpiringSoon(false)
+        setRemainingSeconds(Math.ceil(SESSION_TIMEOUT_MS / 1000))
+      }
+    }
+    window.addEventListener('worktrail-token-refreshed', handleTokenRefreshed)
+
+    // Interval checks elapsed inactivity every second and sliding session keepalive
+    const interval = setInterval(() => {
+      const storedLast = Number(localStorage.getItem(LAST_ACTIVITY_KEY) || Date.now())
+      const elapsed = Date.now() - storedLast
+      const remaining = Math.max(0, Math.ceil((SESSION_TIMEOUT_MS - elapsed) / 1000))
+      setRemainingSeconds(remaining)
+
+      if (elapsed >= SESSION_TIMEOUT_MS) {
+        logout(true)
+      } else if (elapsed >= SESSION_TIMEOUT_MS - SESSION_WARNING_MS) {
+        setIsExpiringSoon(true)
+      } else {
+        setIsExpiringSoon(false)
+
+        // Sliding session keepalive: while user is active, if token has < 4 minutes left, silently refresh
+        const now = Date.now()
+        const currentToken = token || localStorage.getItem(TOKEN_STORAGE_KEY)
+        if (currentToken && now - lastRefreshCallRef.current > 45 * 1000) {
+          const payload = parseJwtPayload(currentToken)
+          if (payload?.exp) {
+            const expMs = payload.exp * 1000
+            if (expMs - now < 4 * 60 * 1000) {
+              extendSession()
+            }
+          }
+        }
+      }
+    }, 1000)
+
+    return () => {
+      events.forEach((evt) => window.removeEventListener(evt, handleUserActivity))
+      window.removeEventListener('storage', handleStorageChange)
+      window.removeEventListener('worktrail-session-expired', handleCustomExpired)
+      window.removeEventListener('worktrail-token-refreshed', handleTokenRefreshed)
+      clearInterval(interval)
+    }
+  }, [user, token, handleUserActivity, logout, extendSession])
+
 
   return (
     <AuthContext.Provider
@@ -381,6 +657,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         isMenuLoading,
         menuError,
         error,
+        remainingSeconds,
+        isExpiringSoon,
+        resetInactivityTimer,
+        extendSession,
         login,
         verifyOtp,
         logout

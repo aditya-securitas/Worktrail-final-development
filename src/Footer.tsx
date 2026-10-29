@@ -127,12 +127,12 @@ export const Footer: React.FC<FooterProps> = ({ theme = "dark" }) => {
           <h4 className="footer-col-header">Legal</h4>
           <ul className="footer-nav-list">
             <li>
-              <Link to="/cookie-policy" className="footer-nav-link">
+              <Link to="/cookie-policy" className="footer-nav-link" onClick={() => window.scrollTo(0, 0)}>
                 Cookie policy
               </Link>
             </li>
             <li>
-              <Link to="/privacy-policy" className="footer-nav-link">
+              <Link to="/privacy-policy" className="footer-nav-link" onClick={() => window.scrollTo(0, 0)}>
                 Privacy policy
               </Link>
             </li>

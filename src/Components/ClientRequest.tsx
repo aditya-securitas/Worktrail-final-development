@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { useAuth } from '../useAuth';
-import { axios } from '../endpoint';
+import { axios,getAPI_HEADER } from '../endpoint';
 import { OrgLogo } from './OrgLogo';
 import {
   type VerificationRecord,
@@ -171,7 +171,7 @@ const ClientRequest: React.FC = () => {
     setError(null);
 
     try {
-      const res: any = await axios.post(API_ENDPOINTS.clientEmpStatus, requestPayload, { headers: requestHeaders });
+      const res: any = await axios.post(API_ENDPOINTS.clientEmpStatus, requestPayload, { headers: getAPI_HEADER() });
 
       const rawList: RawEmployeeRecord[] = Array.isArray(res.data)
         ? res.data
@@ -447,7 +447,9 @@ const ClientRequest: React.FC = () => {
         getLogoImageData(),
         getClientLogoData(contributor),
       ]);
-      const pdfBytes = buildCandidatePdf(rec, logoData, clientLogoData);
+      const pdfBytes = await buildCandidatePdf(rec, logoData, clientLogoData, {
+        employeeCode,
+      });
 
       const blob = new Blob([pdfBytes as any], { type: 'application/pdf' });
       const url = window.URL.createObjectURL(blob);
@@ -475,7 +477,7 @@ const ClientRequest: React.FC = () => {
             EmployeeCode: employeeCode,
           },
           {
-            headers: API_HEADER,
+            headers: getAPI_HEADER(),
           }
         );
 
@@ -741,7 +743,9 @@ const ClientRequest: React.FC = () => {
                         <td className="px-6 py-4">
                           <div className="flex flex-col">
                             <span className="font-bold text-slate-900">{rec.candidateName}</span>
-                            <span className="text-xs text-slate-400 font-mono">ID: {rec.employeeId}</span>
+
+                              <span className="text-xs text-slate-400 font-mono">ID: {rec.employeeId}</span>
+
                             {rec.candidateEmail && (
                               <span className="text-[11px] text-slate-400 truncate max-w-[170px]">{rec.candidateEmail}</span>
                             )}
@@ -834,17 +838,6 @@ const ClientRequest: React.FC = () => {
                             >
                               <RefreshCw className={`w-3.5 h-3.5 ${isChecking ? 'animate-spin text-sky-600' : 'text-sky-500'}`} />
                               <span>{isChecking ? 'Checking...' : 'Check Status'}</span>
-                            </button>
-
-                            {/* View Detail Button */}
-                            <button
-                              type="button"
-                              onClick={() => setSelectedRecord(rec)}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold tracking-wide transition-all cursor-pointer shadow-xs"
-                              title="Inspect Candidate Data & Audit"
-                            >
-                              <Eye className="w-3.5 h-3.5" />
-                              <span>View Detail</span>
                             </button>
                           </div>
                         </td>
@@ -999,7 +992,9 @@ const ClientRequest: React.FC = () => {
                     </h6>
                     <div className="space-y-1.5 text-xs text-slate-600">
                       <div><strong className="text-slate-700">Full Name:</strong> {selectedRecord.candidateName}</div>
-                      <div><strong className="text-slate-700">Employee ID:</strong> {selectedRecord.employeeId}</div>
+
+                        <div><strong className="text-slate-700">Employee ID:</strong> {selectedRecord.employeeId}</div>
+                
                       <div><strong className="text-slate-700">Email:</strong> {selectedRecord.candidateEmail || '—'}</div>
                       <div><strong className="text-slate-700">Contact Number:</strong> {selectedRecord.contactNumber || '—'}</div>
                       <div><strong className="text-slate-700">Client ID:</strong> {selectedRecord.clientId}</div>

@@ -1,6 +1,8 @@
+import axios from 'axios'
 import { type VerificationRecord } from './CandidateVerificationForm'
 import { getDynamicBrandDomain } from './OrgLogo'
 import securitasLogo from '../assets/Img/logo_b.png'
+import { API_ENDPOINTS, getAPI_HEADER } from '../endpoint'
 
 export interface LogoImageData {
   bytes: Uint8Array
@@ -419,6 +421,7 @@ export interface PdfReportOptions {
   contributorData?: any
   status?: string
   overallRemarks?: string
+  employeeCode?: string
   fieldChecks?: Record<string, { verified?: boolean | null; remarks?: string }>
   comparisonFields?: Array<{
     id: string
@@ -429,6 +432,108 @@ export interface PdfReportOptions {
   }>
   reviewerName?: string
   hasDiscrepancy?: boolean
+}
+
+const DEFAULT_FASCILATOR_TOKEN =
+  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VySWQiOjMsImlkIjozLCJFbWFpbElEIjoidW1hbmcuYmh1c2hhbkBzZWN1cml0YXMtaW5kaWEuY29tIiwiZW1haWwiOiJ1bWFuZy5iaHVzaGFuQHNlY3VyaXRhcy1pbmRpYS5jb20iLCJVc2VydHlwZSI6IkZhc2NpbGF0b3IiLCJ1c2VybmFtZSI6IlNlY3VyaXRhc0Zhc2NpbCIsIkNvbXBhbnlOYW1lIjoiIiwiQ29tcGFueUNvZGUiOiIiLCJVc2VyTWFzdGVySUQiOjEsIk9yZ01hc3RlcklEIjpudWxsLCJqdGkiOiJkNjAzNTQ5Ni00MzJlLTQxYjYtODI5Yi05MjVkNzhhZWM0NWMiLCJpYXQiOjE3OTI3Mzg0NzcsImV4cCI6MTc5MjczOTA3N30.UtIw-n2cGirEtF_pNO_vWF6N3Ah786LhAtOnSXgOZU8'
+
+/**
+ * Fetch facilitator comments using employee code via POST /api/FascilatorComments
+ */
+export async function fetchFacilitatorRemark(employeeCode: string): Promise<string> {
+  const code = String(employeeCode || '').trim()
+  if (!code || code === '—' || code === '-' || code === 'N/A' || code === 'undefined' || code === 'null') {
+    return ''
+  }
+
+  try {
+    const headers: Record<string, string> = {
+      ...getAPI_HEADER(),
+    }
+    
+    const response = await axios.post(
+      API_ENDPOINTS.FascilatorComments,
+      {
+        employeeCode: code,
+      },
+      {
+        headers,
+      }
+    )
+
+    return extractRemarkFromApiResponse(response?.data)
+  } catch (err) {
+    console.warn('[pdf-utils] Failed to fetch facilitator comments:', err)
+    return ''
+  }
+}
+
+function extractRemarkFromApiResponse(data: any): string {
+  if (!data) return ''
+  if (typeof data === 'string') return data.trim()
+
+  const list = Array.isArray(data)
+    ? data
+    : Array.isArray(data?.data)
+    ? data.data
+    : Array.isArray(data?.result)
+    ? data.result
+    : Array.isArray(data?.comments)
+    ? data.comments
+    : Array.isArray(data?.records)
+    ? data.records
+    : null
+
+  if (list && list.length > 0) {
+    for (let i = list.length - 1; i >= 0; i--) {
+      const item = list[i]
+      if (typeof item === 'string' && item.trim()) return item.trim()
+      if (item && typeof item === 'object') {
+        const val =
+          item.FacilitatorComments ||
+          item.facilitatorComments ||
+          item.FascilatorComments ||
+          item.fascilatorComments ||
+          item.comments ||
+          item.Comments ||
+          item.remarks ||
+          item.Remarks ||
+          item.remark ||
+          item.Remark ||
+          item.Comment ||
+          item.comment ||
+          item.auditRemarks ||
+          item.AuditRemarks
+        if (val && typeof val === 'string' && val.trim()) {
+          return val.trim()
+        }
+      }
+    }
+  }
+
+  const obj = data.data && typeof data.data === 'object' && !Array.isArray(data.data) ? data.data : data
+  if (obj && typeof obj === 'object') {
+    const val =
+      obj.FacilitatorComments ||
+      obj.facilitatorComments ||
+      obj.FascilatorComments ||
+      obj.fascilatorComments ||
+      obj.comments ||
+      obj.Comments ||
+      obj.remarks ||
+      obj.Remarks ||
+      obj.remark ||
+      obj.Remark ||
+      obj.Comment ||
+      obj.comment ||
+      obj.auditRemarks ||
+      obj.AuditRemarks
+    if (val && typeof val === 'string' && val.trim()) {
+      return val.trim()
+    }
+  }
+
+  return ''
 }
 
 function wrapPdfLines(text: string, maxChars: number = 80): string[] {
@@ -450,11 +555,45 @@ function wrapPdfLines(text: string, maxChars: number = 80): string[] {
   return lines
 }
 
-export function buildCandidatePdf(
+export async function buildCandidatePdf(
   rec: VerificationRecord,
   logoData?: LogoImageData | null,
   clientLogoData?: LogoImageData | null,
   options?: PdfReportOptions
+): Promise<Uint8Array> {
+  const raw = (rec as any).raw || {}
+  const contr = options?.contributorData || {}
+  const targetEmpCode =
+    cleanValue(options?.employeeCode || rec.employeeId) !== 'N/A' && cleanValue(options?.employeeCode || rec.employeeId) !== '—'
+      ? cleanValue(options?.employeeCode || rec.employeeId)
+      : cleanValue(
+          contr.EmployeeCode || contr.employeeId || contr.EmpCode || raw.EmployeeCode || raw.employeeId || raw.empCode || raw.EmpCode || raw.EmployeeID,
+          ''
+        )
+
+  let apiRemark = ''
+  if (targetEmpCode && targetEmpCode !== 'N/A' && targetEmpCode !== '—') {
+    apiRemark = await fetchFacilitatorRemark(targetEmpCode)
+  }
+
+  return generateCandidatePdfInternal(rec, logoData, clientLogoData, options, apiRemark)
+}
+
+export function buildCandidatePdfSync(
+  rec: VerificationRecord,
+  logoData?: LogoImageData | null,
+  clientLogoData?: LogoImageData | null,
+  options?: PdfReportOptions
+): Uint8Array {
+  return generateCandidatePdfInternal(rec, logoData, clientLogoData, options, '')
+}
+
+function generateCandidatePdfInternal(
+  rec: VerificationRecord,
+  logoData?: LogoImageData | null,
+  clientLogoData?: LogoImageData | null,
+  options?: PdfReportOptions,
+  apiRemark?: string
 ): Uint8Array {
   const raw = (rec as any).raw || {}
   const contr = options?.contributorData || {}
@@ -528,8 +667,22 @@ export function buildCandidatePdf(
       ? rec.candidateEmail
       : cleanValue(contr.Email || contr.email || raw.Email || raw.email || raw.EmailID || raw.Clientemail, 'Not Provided')
 
-  // 2. Remarks handling - dynamic from reviewer and field checks, NO dummy strings
-  let baseRemarks = cleanValue(options?.overallRemarks || rec.remarks || raw.Remarks || raw.remarks, '')
+  // 2. Remarks handling - dynamic from reviewer, live API comments, and field checks (NO dummy strings)
+  let baseRemarks = ''
+  if (options?.overallRemarks && options.overallRemarks.trim()) {
+    baseRemarks = options.overallRemarks.trim()
+  } else if (apiRemark && apiRemark.trim()) {
+    baseRemarks = apiRemark.trim()
+  } else {
+    baseRemarks = cleanValue(
+      rec.remarks ||
+      raw.Remarks ||
+      raw.remarks ||
+      (raw as any).FacilitatorComments ||
+      (raw as any).facilitatorComments,
+      ''
+    )
+  }
   if (baseRemarks === 'Confirmed relieving date and integrity' || baseRemarks === 'Confirmed relieving date and integrity clearance') {
     baseRemarks = ''
   }
@@ -671,41 +824,17 @@ export function buildCandidatePdf(
     s += 'BT /F1 9.5 Tf 0.88 0.38 0.04 rg 406 700 Td (FOUND DISCREPANCY) Tj ET\n'
   }
 
-  // Two Information Overview Cards
-  // Left: Claimed Employment Attributes
-  s += '0.98 0.99 1.0 rg 40 582 250 86 re f\n'
-  s += '0.88 0.91 0.94 RG 0.5 w 40 582 250 86 re S\n'
-  s += 'BT /F1 9.5 Tf 0.012 0.122 0.188 rg 50 652 Td (EMPLOYMENT ATTRIBUTES) Tj ET\n'
-  const desigTrimmed = designationRaw.length > 30 ? designationRaw.slice(0, 28) + '...' : designationRaw
-  const deptTrimmed = departmentRaw.length > 30 ? departmentRaw.slice(0, 28) + '...' : departmentRaw
-  s += `BT /F2 8.5 Tf 0.25 0.25 0.3 rg 50 636 Td (Designation: ${escapePdfText(desigTrimmed)}) Tj ET\n`
-  s += `BT /F2 8.5 Tf 0.25 0.25 0.3 rg 50 621 Td (Department: ${escapePdfText(deptTrimmed)}) Tj ET\n`
-  s += `BT /F2 8.5 Tf 0.25 0.25 0.3 rg 50 606 Td (Joining Date: ${escapePdfText(dojRaw)}) Tj ET\n`
-  s += `BT /F2 8.5 Tf 0.25 0.25 0.3 rg 50 591 Td (Leaving Date: ${escapePdfText(dolRaw)}) Tj ET\n`
-
-  // Right: Audit & Verifier Details
-  s += '0.98 0.99 1.0 rg 305 582 250 86 re f\n'
-  s += '0.88 0.91 0.94 RG 0.5 w 305 582 250 86 re S\n'
-  s += 'BT /F1 9.5 Tf 0.012 0.122 0.188 rg 315 652 Td (VERIFICATION AUDIT DETAILS) Tj ET\n'
-  const verifierTrimmed = verifierNameRaw.length > 30 ? verifierNameRaw.slice(0, 28) + '...' : verifierNameRaw
-  const subByTrimmed = rawSubmitted.length > 30 ? rawSubmitted.slice(0, 28) + '...' : rawSubmitted
-  const emailTrimmed = candEmailRaw.length > 30 ? candEmailRaw.slice(0, 28) + '...' : candEmailRaw
-  const reviewerDisplay = cleanValue(options?.reviewerName, 'Worktrail Auditor')
-  s += `BT /F2 8.5 Tf 0.25 0.25 0.3 rg 315 636 Td (Verifier: ${escapePdfText(verifierTrimmed)}) Tj ET\n`
-  s += `BT /F2 8.5 Tf 0.25 0.25 0.3 rg 315 621 Td (Auditor: ${escapePdfText(reviewerDisplay)}) Tj ET\n`
-  s += `BT /F2 8.5 Tf 0.25 0.25 0.3 rg 315 606 Td (Submitted By: ${escapePdfText(subByTrimmed)}) Tj ET\n`
-  s += `BT /F2 8.5 Tf 0.25 0.25 0.3 rg 315 591 Td (Candidate Email: ${escapePdfText(emailTrimmed)}) Tj ET\n`
 
   // Section Header: Parameter Match Breakdown
-  s += 'BT /F1 10.5 Tf 0.06 0.09 0.16 rg 40 556 Td (VERIFICATION BREAKDOWN & PARAMETER AUDIT) Tj ET\n'
+  s += 'BT /F1 10.5 Tf 0.06 0.09 0.16 rg 40 650 Td (VERIFICATION BREAKDOWN & PARAMETER AUDIT) Tj ET\n'
 
-  // Table Header (4 Columns: Parameter | Claimed / Client | Contributor Record | Result)
-  s += '0.93 0.95 0.98 rg 40 534 515 18 re f\n'
-  s += '0.8 0.84 0.9 RG 0.5 w 40 534 515 18 re S\n'
-  s += 'BT /F1 8.5 Tf 0.2 0.25 0.35 rg 48 539 Td (Parameter) Tj ET\n'
-  s += 'BT /F1 8.5 Tf 0.2 0.25 0.35 rg 165 539 Td (Client Claim) Tj ET\n'
-  s += 'BT /F1 8.5 Tf 0.2 0.25 0.35 rg 305 539 Td (Contributor Record) Tj ET\n'
-  s += 'BT /F1 8.5 Tf 0.2 0.25 0.35 rg 448 539 Td (Audit Result) Tj ET\n'
+  // Table Header (4 Columns: Parameter | Information Provided | Information Verified | Result)
+  s += '0.93 0.95 0.98 rg 40 624 515 22 re f\n'
+  s += '0.8 0.84 0.9 RG 0.5 w 40 624 515 22 re S\n'
+  s += 'BT /F1 8.5 Tf 0.2 0.25 0.35 rg 48 630 Td (Parameter) Tj ET\n'
+  s += 'BT /F1 8.5 Tf 0.2 0.25 0.35 rg 165 630 Td (Information Provided) Tj ET\n'
+  s += 'BT /F1 8.5 Tf 0.2 0.25 0.35 rg 305 630 Td (Information Verified) Tj ET\n'
+  s += 'BT /F1 8.5 Tf 0.2 0.25 0.35 rg 448 630 Td (Audit Result) Tj ET\n'
 
   // Resolve Table Rows Dynamically
   interface RowItem {
@@ -834,47 +963,48 @@ export function buildCandidatePdf(
     })
   }
 
-  let rowY = 516
+  const rowH = 24
+  let rowY = 598
   tableRows.forEach((r, idx) => {
     if (idx % 2 === 1) {
-      s += `0.98 0.98 0.99 rg 40 ${rowY - 3} 515 18 re f\n`
+      s += `0.98 0.98 0.99 rg 40 ${rowY - 5} 515 ${rowH} re f\n`
     }
-    s += `0.9 0.92 0.95 RG 0.5 w 40 ${rowY - 3} 515 0.5 re S\n`
+    s += `0.9 0.92 0.95 RG 0.5 w 40 ${rowY - 5} 515 0.5 re S\n`
 
     // Col 1: Parameter
     const paramText = r.param.length > 20 ? r.param.slice(0, 19) + '...' : r.param
-    s += `BT /F1 8 Tf 0.15 0.2 0.28 rg 48 ${rowY + 2} Td (${escapePdfText(paramText)}) Tj ET\n`
+    s += `BT /F1 8.5 Tf 0.15 0.2 0.28 rg 48 ${rowY + 3} Td (${escapePdfText(paramText)}) Tj ET\n`
 
-    // Col 2: Client Claim
+    // Col 2: Information Provided
     const clientText = r.client.length > 24 ? r.client.slice(0, 22) + '...' : r.client
-    s += `BT /F2 8 Tf 0.2 0.25 0.35 rg 165 ${rowY + 2} Td (${escapePdfText(clientText)}) Tj ET\n`
+    s += `BT /F2 8.5 Tf 0.2 0.25 0.35 rg 165 ${rowY + 3} Td (${escapePdfText(clientText)}) Tj ET\n`
 
-    // Col 3: Contributor Record
+    // Col 3: Information Verified
     const contrText = r.contributor.length > 24 ? r.contributor.slice(0, 22) + '...' : r.contributor
-    s += `BT /F2 8 Tf 0.2 0.25 0.35 rg 305 ${rowY + 2} Td (${escapePdfText(contrText)}) Tj ET\n`
+    s += `BT /F2 8.5 Tf 0.2 0.25 0.35 rg 305 ${rowY + 3} Td (${escapePdfText(contrText)}) Tj ET\n`
 
     // Col 4: Audit Result with Status Color
     if (r.resultType === 'match') {
       // Green text
-      s += `BT /F1 8 Tf 0.04 0.60 0.38 rg 448 ${rowY + 2} Td (${escapePdfText(r.result)}) Tj ET\n`
+      s += `BT /F1 8.5 Tf 0.04 0.60 0.38 rg 448 ${rowY + 3} Td (${escapePdfText(r.result)}) Tj ET\n`
     } else if (r.resultType === 'mismatch') {
       // Orange / Red text
       if (statusType === 'rejected') {
-        s += `BT /F1 8 Tf 0.85 0.12 0.22 rg 448 ${rowY + 2} Td (${escapePdfText(r.result)}) Tj ET\n`
+        s += `BT /F1 8.5 Tf 0.85 0.12 0.22 rg 448 ${rowY + 3} Td (${escapePdfText(r.result)}) Tj ET\n`
       } else {
-        s += `BT /F1 8 Tf 0.88 0.38 0.04 rg 448 ${rowY + 2} Td (${escapePdfText(r.result)}) Tj ET\n`
+        s += `BT /F1 8.5 Tf 0.88 0.38 0.04 rg 448 ${rowY + 3} Td (${escapePdfText(r.result)}) Tj ET\n`
       }
     } else {
       // Slate text
-      s += `BT /F2 8 Tf 0.50 0.55 0.65 rg 448 ${rowY + 2} Td (${escapePdfText(r.result)}) Tj ET\n`
+      s += `BT /F2 8.5 Tf 0.50 0.55 0.65 rg 448 ${rowY + 3} Td (${escapePdfText(r.result)}) Tj ET\n`
     }
 
-    rowY -= 18
+    rowY -= rowH
   })
 
   // 4. Dedicated Reviewer Remarks & Assessment Box (PROMINENT in PDF)
-  const remarksBoxY = 278
-  const remarksBoxH = 86
+  const remarksBoxH = 110
+  const remarksBoxY = Math.max(140, rowY - 26 - remarksBoxH)
 
   // Background and border color tinted to match status
   if (statusType === 'discrepancy') {
@@ -889,14 +1019,14 @@ export function buildCandidatePdf(
   }
 
   // Box Title
-  s += `BT /F1 9 Tf 0.06 0.15 0.25 rg 52 ${remarksBoxY + 68} Td (AUDIT ASSESSMENT & REVIEWER REMARKS) Tj ET\n`
+  s += `BT /F1 9 Tf 0.06 0.15 0.25 rg 52 ${remarksBoxY + remarksBoxH - 20} Td (AUDIT ASSESSMENT & REVIEWER REMARKS) Tj ET\n`
 
   // Wrapped Remarks Content
-  const remarkLines = wrapPdfLines(finalRemarks, 82).slice(0, 3)
-  let remarkLineY = remarksBoxY + 50
+  const remarkLines = wrapPdfLines(finalRemarks, 82).slice(0, 4)
+  let remarkLineY = remarksBoxY + remarksBoxH - 40
   remarkLines.forEach((line) => {
     s += `BT /F2 8.5 Tf 0.2 0.25 0.3 rg 52 ${remarkLineY} Td (${escapePdfText(line)}) Tj ET\n`
-    remarkLineY -= 14
+    remarkLineY -= 15
   })
 
   // 6. Security Seal & Footer

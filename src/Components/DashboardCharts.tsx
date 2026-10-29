@@ -22,6 +22,7 @@ export interface ComplianceDistribution {
   pending: number
   responded: number
   rejected: number
+  appeal?: number
 }
 
 interface DashboardChartsProps {
@@ -70,6 +71,7 @@ export function DashboardCharts({
   const respondedPct = (dist.responded / total) * 100
   const pendingPct = (dist.pending / total) * 100
   const rejectedPct = (dist.rejected / total) * 100
+  const appealPct = ((dist.appeal || 0) / total) * 100
 
   // SVG Circumference: 2 * PI * 38 ≈ 238.76
   const C = 238.76
@@ -80,6 +82,8 @@ export function DashboardCharts({
   const respondedRotation = -90
   const pendingRotation = -90 + (respondedPct / 100) * 360
   const rejectedRotation = pendingRotation + (pendingPct / 100) * 360
+  const appealOffset = C - (appealPct / 100) * C
+  const appealRotation = rejectedRotation + (rejectedPct / 100) * 360
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
@@ -223,6 +227,20 @@ export function DashboardCharts({
                     className="transition-all duration-500"
                   />
                 )}
+                {(dist.appeal || 0) > 0 && (
+                  <circle
+                    cx="50"
+                    cy="50"
+                    r="38"
+                    fill="transparent"
+                    stroke="#8B5CF6"
+                    strokeWidth="12"
+                    strokeDasharray={C}
+                    strokeDashoffset={appealOffset}
+                    transform={`rotate(${appealRotation} 50 50)`}
+                    className="transition-all duration-500"
+                  />
+                )}
               </svg>
 
               {/* Center Stat */}
@@ -240,6 +258,7 @@ export function DashboardCharts({
               { label: 'Pending', value: dist.pending, pct: `${Math.round(pendingPct)}%`, color: 'bg-[#F59E0B]' },
               { label: 'Responded / Verified', value: dist.responded, pct: `${Math.round(respondedPct)}%`, color: 'bg-[#10B981]' },
               { label: 'Rejected', value: dist.rejected, pct: `${Math.round(rejectedPct)}%`, color: 'bg-[#EF4444]' },
+              ...(dist.appeal ? [{ label: 'Appeals', value: dist.appeal, pct: `${Math.round(appealPct)}%`, color: 'bg-violet-500' }] : []),
             ].map((legend) => (
               <div key={legend.label} className="bg-slate-50/70 hover:bg-slate-50 rounded-xl p-3 flex justify-between items-center text-xs font-bold text-slate-600 transition-colors">
                 <div className="flex items-center gap-2">
@@ -1035,4 +1054,3 @@ export const ContributorDashboardCharts = ContributorBarChart
  
 
 export default DashboardCharts
-

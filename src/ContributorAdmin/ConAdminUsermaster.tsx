@@ -24,7 +24,7 @@ import {
   Eye,
   EyeOff
 } from "lucide-react";
-import { API_ENDPOINTS,API_HEADER } from "../endpoint";
+import { API_ENDPOINTS,getAPI_HEADER } from "../endpoint";
 
 const primaryBtnClass =
   "inline-flex items-center justify-center gap-2 h-11 px-8 bg-gradient-to-r from-[#10B981] to-[#5850EC] hover:brightness-110 active:scale-[0.98] text-white font-bold text-xs tracking-wider uppercase rounded-full shadow-md hover:shadow-lg transition-all duration-200 cursor-pointer select-none outline-none disabled:grayscale disabled:opacity-50 disabled:cursor-not-allowed";
@@ -210,7 +210,6 @@ export default function ConAdminUserMaster() {
   const [deleteLoading, setDeleteLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
-  // Fetch Contributor Admins Data on page load and when CompanyName changes, using axios with companyName query param
   useEffect(() => {
     const fetchContributorAdmins = async () => {
       if (!user?.CompanyName) {
@@ -223,7 +222,7 @@ export default function ConAdminUserMaster() {
         const url = `${API_ENDPOINTS.ContributorAdminData}?companyName=${companyName}`;
    
         const response = await axios.get(url, {
-          headers: API_HEADER
+          headers: getAPI_HEADER()
         });
         if (response.data && Array.isArray(response.data.data)) {
           setAdminData(response.data.data);
@@ -260,12 +259,11 @@ export default function ConAdminUserMaster() {
     }
   }, [user]);
 
-  // Fetch Organizations using axios
   useEffect(() => {
     const fetchOrgs = async () => {
       try {
         const response = await axios.get(API_ENDPOINTS.OrgmasterData, {
-          headers: API_HEADER
+          headers: getAPI_HEADER()
         });
         if (response.data && Array.isArray(response.data.data)) {
           setOrganizations(response.data.data);
@@ -273,14 +271,12 @@ export default function ConAdminUserMaster() {
         // Log organization data API response
         console.log("OrgmasterData Axios API Response:", response.data);
       } catch (err) {
-        // Log org fetch error
         console.log("OrgmasterData Axios API Error:", err);
       }
     };
     fetchOrgs();
   }, []);
 
-  // Fetch Contributor Admins / Staff using axios (same as initial load, but can be triggered on demand)
   const fetchAdmins = async () => {
     if (!user?.CompanyName) {
       setAdminData([]);
@@ -293,7 +289,7 @@ export default function ConAdminUserMaster() {
       // Log the API URL for ContributorAdminData
       console.log("Fetching ContributorAdminData API at:", url);
       const response = await axios.get(url, {
-        headers: API_HEADER
+        headers: getAPI_HEADER()
       });
       // Log the response data from ContributorAdminData
       console.log("ContributorAdminData Axios API Response:", response.data);
@@ -421,7 +417,7 @@ export default function ConAdminUserMaster() {
 
     try {
       const response = await axios.post(API_ENDPOINTS.ContributorRegister, payload, {
-        headers: API_HEADER
+        headers: getAPI_HEADER()
       });
 
       // Log the axios response
@@ -567,7 +563,7 @@ export default function ConAdminUserMaster() {
       console.log("ContributorDelete API Axios Payload:", payload);
 
       const response = await axios.post(API_ENDPOINTS.ContributorDelete, payload, {
-        headers: API_HEADER
+        headers: getAPI_HEADER()
       });
 
       // Log the Axios response

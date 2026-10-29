@@ -13,7 +13,7 @@ import {
   CheckCircle2 
 } from 'lucide-react'
 import securitasLogo from './assets/Img/logo_b.png'
-import { API_ENDPOINTS, STAGE_URL } from './endpoint'
+import { API_ENDPOINTS, STAGE_URL,getAPI_HEADER } from './endpoint'
 import axios from 'axios'
 
 async function callEndpointCascade(endpoints: string[], payload: any, extraHeaders: Record<string, string> = {}) {
@@ -22,11 +22,7 @@ async function callEndpointCascade(endpoints: string[], payload: any, extraHeade
     if (!endpoint) continue
     try {
       const response = await axios.post(endpoint, payload, {
-        headers: {
-          APIKEY: 'Securitas@#!1234',
-          'Content-Type': 'application/json',
-          ...extraHeaders,
-        },
+        headers: getAPI_HEADER(),
         validateStatus: () => true, // We handle errors manually below
       });
       const res = response;

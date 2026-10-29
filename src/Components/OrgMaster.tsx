@@ -15,7 +15,8 @@ import {
   ChevronRight,
   ShieldAlert
 } from "lucide-react";
-import { API_ENDPOINTS,API_HEADER } from "../endpoint";
+import { API_ENDPOINTS,getAPI_HEADER } from "../endpoint";
+import axios from 'axios'
 
 type OrgType = {
   OrganizationID: number;
@@ -66,21 +67,15 @@ const OrgMaster: React.FC = () => {
   const [deleteModalOrg, setDeleteModalOrg] = useState<OrgType | null>(null);
   const [deleteLoadingId, setDeleteLoadingId] = useState<number | null>(null);
 
-  // Fetch organizations
   const fetchOrganizations = async () => {
     setLoadingOrgs(true);
     setOrgsError(null);
     setTableMessage(null);
     try {
-      const res = await fetch(API_ENDPOINTS.OrgmasterData, {
-        method: "GET",
-        headers: API_HEADER,
+      const res = await axios.get(API_ENDPOINTS.OrgmasterData, {
+        headers: getAPI_HEADER(),
       });
-      if (!res.ok) {
-        const text = await res.text();
-        throw new Error(text || "Failed to fetch organizations.");
-      }
-      const data = await res.json();
+      const data = res.data;
       setOrganizations(Array.isArray(data?.data) ? data.data : []);
     } catch (err: any) {
       setOrgsError(
@@ -108,17 +103,20 @@ const OrgMaster: React.FC = () => {
 
     setIsSubmitting(true);
     try {
-      const res = await fetch(API_ENDPOINTS.Orgmastermanage, {
-        method: "POST",
-        headers: API_HEADER,
-        body: JSON.stringify({
+      const res = await axios.post(
+        API_ENDPOINTS.Orgmastermanage,
+        {
           OrganizationName: orgName.trim(),
           IsDeleted: 0,
-        }),
-      });
+        },
+        {
+          headers: getAPI_HEADER(),
+        }
+      );
 
-      if (!res.ok) {
-        const text = await res.text();
+      if (res.status < 200 || res.status >= 300) {
+        // Try to get message from response
+        const text = res.data && typeof res.data === 'string' ? res.data : '';
         throw new Error(text || "Failed to add organization.");
       }
 
@@ -157,16 +155,19 @@ const OrgMaster: React.FC = () => {
     setEditLoadingId(org.OrganizationID);
     setTableMessage(null);
     try {
-      const res = await fetch(API_ENDPOINTS.OrgmasterNameUpdate, {
-        method: "POST",
-        headers: API_HEADER,
-        body: JSON.stringify({
+      const res = await axios.post(
+        API_ENDPOINTS.OrgmasterNameUpdate,
+        {
           OrganizationID: org.OrganizationID.toString(),
           OrganizationName: editOrgName.trim(),
-        }),
-      });
-      if (!res.ok) {
-        const text = await res.text();
+        },
+        {
+          headers: getAPI_HEADER(),
+        }
+      );
+      if (res.status < 200 || res.status >= 300) {
+        // Try to get a message from the response data
+        const text = res.data && typeof res.data === 'string' ? res.data : '';
         throw new Error(text || "Failed to update organization name.");
       }
       setTableMessage({ type: "success", text: "Organization updated successfully." });
@@ -192,15 +193,18 @@ const OrgMaster: React.FC = () => {
     setDeleteModalOrg(null);
 
     try {
-      const res = await fetch(API_ENDPOINTS.OrgmasterDelete, {
-        method: "POST",
-        headers: API_HEADER,
-        body: JSON.stringify({
+      const res = await axios.post(
+        API_ENDPOINTS.OrgmasterDelete,
+        {
           OrganizationID: org.OrganizationID.toString(),
-        }),
-      });
-      if (!res.ok) {
-        const text = await res.text();
+        },
+        {
+          headers: getAPI_HEADER(),
+        }
+      );
+      if (res.status < 200 || res.status >= 300) {
+        // Try to get a message from the response data
+        const text = res.data && typeof res.data === 'string' ? res.data : '';
         throw new Error(text || "Failed to delete organization.");
       }
       setTableMessage({ type: "success", text: `Organization "${org.OrganizationName}" deleted successfully.` });

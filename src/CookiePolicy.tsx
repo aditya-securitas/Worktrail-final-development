@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState,useEffect } from "react";
 import { Link } from "react-router-dom";
 import { ArrowRight, Menu, X, Sun, Moon } from "lucide-react";
 import logoWhite from "./assets/Img/logo_w.png";
@@ -6,6 +6,11 @@ import logoBlack from "./assets/Img/logo_b.png";
 import Footer from "./Components/Footer";
 
 export default function CookiePolicy() {
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+    document.documentElement.scrollTop = 0;
+    document.body.scrollTop = 0;
+  }, []);
   const [theme, setTheme] = useState<"dark" | "light">(() => {
     const saved = localStorage.getItem("worktrail_home_theme");
     return saved === "light" || saved === "dark" ? saved : "dark";

@@ -1,11 +1,9 @@
 import { useLocation, Link, Navigate } from 'react-router-dom'
 import { useAuth } from './useAuth'
-import type { MenuRoute } from './auth-context'
-import { useState, useEffect, useRef, useMemo } from 'react'
-import { checkClientHasRequests } from './client-utils'
+import { type MenuRoute, getDefaultDashboardRoute } from './auth-context'
+import { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import ServiceRequest from './Components/ServiceRequest'
 import ServiceRequestReview from './Components/ServiceRequestReview'
-import AddEmployee from './Components/AddEmployee'
 import CandidateVerificationForm from './Components/CandidateVerificationForm'
 import Contributor from './Components/Contributor'
 import OrgMaster from './Components/OrgMaster'
@@ -22,7 +20,10 @@ import Navbar from './Components/Navbar'
 import Sidebar from './Components/Sidebar'
 import { flattenMenu, menuPath } from './Components/sidebar-utils'
 import bgVideo from './assets/video/the_element_related_to_BGV.mp4'
-import DashboardCards, { type DashboardStats } from './Components/DashboardCards'
+import DashboardCards, {
+  type DashboardStats,
+  type FacilitatorDashboardCounts
+} from './Components/DashboardCards'
 import DashboardCharts, {
   TransactionTelemetryChart,
   type ProgressionPoint,
@@ -31,12 +32,13 @@ import DashboardCharts, {
 import {
   type VerificationRecord
 } from './Components/CandidateVerificationForm'
-import { axios, API_ENDPOINTS } from './endpoint'
+import { axios, API_ENDPOINTS, getAPI_HEADER } from './endpoint'
 import ConAdminAddEmployee from './ContributorAdmin/ConAdminAddEmployee'
 import ContributorServicerequest from './Components/ContributorServicerequest'
 import ContributorDashboard from './ContributorDashboard'
 import ClientDashboard from './ClientDashboard'
 import AdminDashboard from './Components/AdminDashboard'
+import Facilitatororgmap from './Components/Facilitatororgmap'
 const EXTERNAL_LINKS: Record<string, boolean> = {
   'Privacypolicy.tsx': true,
   'Termsandconditions.tsx': true
@@ -64,6 +66,7 @@ function MenuComponent({ item }: { item: MenuRoute | undefined }) {
   if (item.components === 'ContributorDashboard.tsx') return <ContributorDashboard />
   if (item.components === 'ClientDashboard.tsx') return <ClientDashboard />
   if (item.components === 'AdminDashboard.tsx') return <AdminDashboard />
+  if (item.components === 'Facilitatororgmap.tsx') return <Facilitatororgmap />
 
   return null
 }
@@ -71,11 +74,6 @@ function MenuComponent({ item }: { item: MenuRoute | undefined }) {
 function Dashboard() {
   const { user, menu, isMenuLoading, menuError } = useAuth()
   const location = useLocation()
-
-  // If user is Client and currently on the /CandidateVerification route, render the verification form
-  if (user?.Usertype?.toLowerCase() === 'client' && location.pathname === '/CandidateVerification') {
-    return <CandidateVerificationForm />
-  }
 
   const [sidebarState, setSidebarState] = useState<'full' | 'mini' | 'closed'>(() => {
     if (typeof window !== 'undefined' && window.innerWidth < 768) {
@@ -107,10 +105,70 @@ function Dashboard() {
   const userTypeNorm = (user?.Usertype || '').toLowerCase().trim().replace(/[\s_-]+/g, '')
   const isClientUser = userTypeNorm === 'client'
   const isContributorUser = userTypeNorm.includes('contributor')
+  const isFacilitatorUser = userTypeNorm === 'fascilator' || userTypeNorm === 'facilitator'
   const showComplianceCharts = !isClientUser && !isContributorUser
 
   const [timeframe, setTimeframe] = useState<'daily' | 'weekly' | 'monthly'>('daily')
   const [isRecordsLoading, setIsRecordsLoading] = useState(false)
+  const [facilitatorCounts, setFacilitatorCounts] = useState<FacilitatorDashboardCounts | null>(null)
+  const [facilitatorChartRecords, setFacilitatorChartRecords] = useState<Array<{
+    submittedAt: string
+    status: VerificationRecord['status']
+  }>>([])
+  const [facilitatorDashboardLoading, setFacilitatorDashboardLoading] = useState(false)
+  const [facilitatorDashboardError, setFacilitatorDashboardError] = useState<string | null>(null)
+
+  const loadFacilitatorDashboard = useCallback(async () => {
+    setFacilitatorDashboardLoading(true)
+    setFacilitatorDashboardError(null)
+    try {
+      const response = await axios.post(
+        API_ENDPOINTS.FacilitatorDashboard,
+        {},
+        { headers: getAPI_HEADER() }
+      )
+      const counts = response.data?.counts
+      if (!counts || typeof counts.total !== 'number') {
+        throw new Error('The facilitator dashboard returned an invalid response.')
+      }
+      setFacilitatorCounts(counts)
+      const rows = Array.isArray(response.data?.data) ? response.data.data : []
+      setFacilitatorChartRecords(rows.map((row: { CreatedAt?: string; Status?: string }) => {
+        const status = String(row.Status || '').toLowerCase().replace(/[\s_-]+/g, '')
+        return {
+          submittedAt: row.CreatedAt || '',
+          status: status === 'approved' || status === 'downloaded'
+            ? 'Verified'
+            : status === 'inprogress' || status === 'appeal'
+              ? 'In Progress'
+              : status === 'rejected'
+                ? 'Rejected'
+                : 'Pending'
+        }
+      }))
+    } catch (error: any) {
+      setFacilitatorCounts(null)
+      setFacilitatorChartRecords([])
+      setFacilitatorDashboardError(
+        error?.response?.data?.error ||
+        error?.response?.data?.message ||
+        error?.message ||
+        'Unable to load facilitator dashboard counts.'
+      )
+    } finally {
+      setFacilitatorDashboardLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (isFacilitatorUser && location.pathname === '/dashboard') {
+      void loadFacilitatorDashboard()
+    } else {
+      setFacilitatorCounts(null)
+      setFacilitatorChartRecords([])
+      setFacilitatorDashboardError(null)
+    }
+  }, [isFacilitatorUser, location.pathname, user?.id, loadFacilitatorDashboard])
 
   // Dynamic records loaded directly from live API (ClientEmpData / ClientEmpStatus)
   const [allRecords, setAllRecords] = useState<VerificationRecord[]>([])
@@ -162,10 +220,15 @@ function Dashboard() {
 
   // 2. Dynamic Compliance Distribution
   const distribution: ComplianceDistribution = {
-    total: filteredRecords.length,
-    pending: stats.casePending,
-    responded: stats.caseResponded,
-    rejected: stats.caseRejected,
+    total: isFacilitatorUser ? facilitatorCounts?.total || 0 : filteredRecords.length,
+    pending: isFacilitatorUser
+      ? (facilitatorCounts?.pending || 0) + (facilitatorCounts?.inProgress || 0)
+      : stats.casePending,
+    responded: isFacilitatorUser
+      ? (facilitatorCounts?.approved || 0) + (facilitatorCounts?.downloaded || 0)
+      : stats.caseResponded,
+    rejected: isFacilitatorUser ? facilitatorCounts?.rejected || 0 : stats.caseRejected,
+    ...(isFacilitatorUser ? { appeal: facilitatorCounts?.appeal || 0 } : {}),
   }
 
   // 3. Dynamic Progression Points based on Timeframe
@@ -175,7 +238,8 @@ function Dashboard() {
       const counts: Record<string, { logged: number; completed: number }> = {}
       days.forEach(d => { counts[d] = { logged: 0, completed: 0 } })
 
-      filteredRecords.forEach(r => {
+      const chartRecords = isFacilitatorUser ? facilitatorChartRecords : filteredRecords
+      chartRecords.forEach(r => {
         const d = new Date(r.submittedAt)
         const dayIdx = (d.getDay() + 6) % 7 // 0 = Mon, 6 = Sun
         const dayName = days[dayIdx]
@@ -197,7 +261,8 @@ function Dashboard() {
       const counts: Record<string, { logged: number; completed: number }> = {}
       weeks.forEach(w => { counts[w] = { logged: 0, completed: 0 } })
 
-      filteredRecords.forEach(r => {
+      const chartRecords = isFacilitatorUser ? facilitatorChartRecords : filteredRecords
+      chartRecords.forEach(r => {
         const d = new Date(r.submittedAt)
         const dateNum = d.getDate()
         const weekIdx = Math.min(Math.floor((dateNum - 1) / 7), 3)
@@ -221,7 +286,8 @@ function Dashboard() {
       const counts: Record<string, { logged: number; completed: number }> = {}
       months.forEach(m => { counts[m] = { logged: 0, completed: 0 } })
 
-      filteredRecords.forEach(r => {
+      const chartRecords = isFacilitatorUser ? facilitatorChartRecords : filteredRecords
+      chartRecords.forEach(r => {
         const d = new Date(r.submittedAt)
         const mIdx = d.getMonth()
         const mName = months[mIdx]
@@ -242,6 +308,11 @@ function Dashboard() {
   }
 
   const progressionData = getProgressionData()
+
+  // If user is Client and currently on the /CandidateVerification route, render the verification form
+  if (user?.Usertype?.toLowerCase() === 'client' && location.pathname === '/CandidateVerification') {
+    return <CandidateVerificationForm />
+  }
 
   return (
     <main className="min-h-screen bg-[#F8FAFC] flex font-securitas w-full">
@@ -342,7 +413,30 @@ function Dashboard() {
               </div>
 
               {/* Six Metrics Cards Component */}
-              <DashboardCards userType={user?.Usertype} stats={stats} />
+              {isFacilitatorUser && facilitatorDashboardError && (
+                <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+                  <span>{facilitatorDashboardError}</span>
+                  <button
+                    type="button"
+                    onClick={() => void loadFacilitatorDashboard()}
+                    disabled={facilitatorDashboardLoading}
+                    className="rounded-lg border border-rose-300 px-3 py-1.5 font-semibold hover:bg-rose-100 disabled:opacity-60"
+                  >
+                    {facilitatorDashboardLoading ? 'Retrying…' : 'Retry'}
+                  </button>
+                </div>
+              )}
+              {isFacilitatorUser && facilitatorDashboardLoading && !facilitatorCounts ? (
+                <div className="mb-8 rounded-2xl border border-slate-200 bg-white p-6 text-sm text-slate-500">
+                  Loading counts for your mapped organizations…
+                </div>
+              ) : (
+                <DashboardCards
+                  userType={user?.Usertype}
+                  stats={stats}
+                  facilitatorCounts={facilitatorCounts}
+                />
+              )}
 
               {/* Switcher Header & Charts Component - Hidden for Client and Contributor roles (Contributor User & Admin) per user request */}
               {showComplianceCharts && (
@@ -450,6 +544,9 @@ function Dashboard() {
               if (activeMenuItem && activeMenuItem.components && EXTERNAL_LINKS[activeMenuItem.components]) {
                 return null
               }
+              if (!activeMenuItem) {
+                return <Navigate to={getDefaultDashboardRoute(user?.Usertype)} replace />
+              }
               return <MenuComponent item={activeMenuItem} />
             })()
           )}
@@ -461,7 +558,7 @@ function Dashboard() {
           <div className="flex items-center gap-4">
             <Link to="/Privacypolicy" className="hover:underline text-slate-400">PRIVACY POLICY</Link>
             <span>|</span>
-            <span>COPYRIGHT © DESIGNED & DEVELOPED BY WALSONSLABS 2026</span>
+            <span>COPYRIGHT © DESIGNED & DEVELOPED BY SECURITAS BGV 2026</span>
           </div>
         </div>
       </section>

@@ -12,7 +12,8 @@ import {
   KeyRound, 
   ArrowLeft, 
   RotateCw, 
-  CheckCircle2 
+  CheckCircle2,
+  Clock
 } from 'lucide-react'
 import securitasLogo from './assets/Img/logo_b.png'
 import { checkClientHasRequests } from './client-utils'
@@ -25,6 +26,7 @@ function Login({ onRegister }: LoginProps) {
   const [emailId, setEmailId] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
+  const [sessionExpiredNotice, setSessionExpiredNotice] = useState(false)
 
   // OTP Verification state
   const [isOtpStep, setIsOtpStep] = useState(false)
@@ -34,6 +36,17 @@ function Login({ onRegister }: LoginProps) {
   const [isResending, setIsResending] = useState(false)
   const [resendStatus, setResendStatus] = useState('')
   const [localError, setLocalError] = useState('')
+
+  // Check for session expired redirect notice
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    const isExpiredUrl = params.get('sessionExpired') === 'true'
+    const isExpiredStorage = sessionStorage.getItem('worktrail_session_expired') === '1'
+    if (isExpiredUrl || isExpiredStorage) {
+      setSessionExpiredNotice(true)
+      sessionStorage.removeItem('worktrail_session_expired')
+    }
+  }, [])
 
   // Double-submit prevention ref
   const isSubmittingRef = useRef(false)
@@ -334,6 +347,19 @@ function Login({ onRegister }: LoginProps) {
           Enter credentials to access workforce verification portal.
         </p>
       </div>
+
+      {/* Session Expired Inactivity Notice Banner */}
+      {sessionExpiredNotice && (
+        <div className="flex items-start gap-3 p-3.5 rounded-2xl bg-amber-50 border border-amber-200/90 text-xs text-amber-900 font-medium mb-4 shadow-xs animate-fade-in">
+          <Clock className="w-5 h-5 shrink-0 text-amber-600 mt-0.5" />
+          <div className="leading-snug">
+            <strong className="font-bold text-amber-950 block mb-0.5 text-[13px]">
+              Session Expired (10m Inactivity)
+            </strong>
+            <span>Your session automatically ended after 10 minutes of inactivity for security. Please sign in again.</span>
+          </div>
+        </div>
+      )}
 
       {/* Form */}
       <form onSubmit={handleSubmit} className="flex flex-col gap-4 w-full">

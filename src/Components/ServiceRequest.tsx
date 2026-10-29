@@ -8,12 +8,9 @@ import {
   X,
   ShieldCheck,
   Building2,
-  User,
   Briefcase,
   Layers,
-  Calendar,
   Clock,
-  Filter,
   ChevronRight,
   ChevronLeft,
   FileSpreadsheet,
@@ -27,8 +24,11 @@ import {
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { useNavigate } from 'react-router-dom';
-import { API_ENDPOINTS, API_HEADER } from '../endpoint';
+import { API_ENDPOINTS, getAPI_HEADER } from '../endpoint';
 import axios from 'axios';
+
+// Presuming there is a user/auth context/hook for getting user info including facilitator id and token
+import { useAuth } from '../useAuth'; // You must have a user auth context/provider!
 
 export type EmployeeRecord = {
   Sno: number;
@@ -75,32 +75,85 @@ const ServiceRequest: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [toast, setToast] = useState<Toast>(null);
 
+  // Added - to store organization name for API call
+  const [organizationName, setOrganizationName] = useState<string | null>(null);
+
   // Pagination states
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [pageSize, setPageSize] = useState<number>(10);
 
   const navigate = useNavigate();
 
-  // Fetch all records on mount
+  // Use auth context to get facilitatorId, token etc.
+  const { user } = useAuth(); // assumes user = { facilitatorId, token, ... }
+
+  // 1. Get organization name as contributor from /api/OrgsByFacilitator
   useEffect(() => {
-    fetchAllRecords();
-  }, []);
+    const fetchOrganizationName = async () => {
+      // Fallback for no user or id
+      if (!user || !user.id) {
+        // If not logged in or no facilitator ID, skip/fail
+        setOrganizationName(null);
+        return;
+      }
+      setLoading(true);
+      try {
+        const response = await axios.post(
+          API_ENDPOINTS.OrgsByFacilitator,
+          {
+            facilitatorId: user.id
+          },
+          {
+            headers: getAPI_HEADER()
+          }
+        );
+        // API returns: [{OrgMasterId: 11, OrganizationName: 'DemoCompany'}, ...]
+        const orgs = response.data;
+        if (Array.isArray(orgs) && orgs.length > 0 && orgs[0].OrganizationName) {
+          setOrganizationName(orgs[0].OrganizationName);
+        } else {
+          setOrganizationName(null);
+        }
+      } catch (e: any) {
+        showToast(`Failed to fetch organization: ${e.message || 'Unknown error'}`, 'error');
+        setOrganizationName(null);
+      }
+      setLoading(false);
+    };
+
+    fetchOrganizationName();
+    // Only on mount or if facilitator changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id]);
+
+  // 2. Fetch service records, now pass contributor (organizationName) as param
+  useEffect(() => {
+    // Only fetch if org known
+    if (organizationName) {
+      fetchAllRecords(organizationName);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [organizationName]);
 
   // Reset to page 1 whenever filters change
   useEffect(() => {
     setCurrentPage(1);
   }, [searchQuery, orderId, selectedEmpCode, statusFilter, pageSize]);
 
-  // Fetch records from API
-  const fetchAllRecords = async () => {
+  // Fetch records from API: overridden for contributor
+  const fetchAllRecords = async (orgNameParam?: string) => {
     setLoading(true);
     try {
-      const resp = await fetch(API_ENDPOINTS.AdminClientData, {
-        method: 'GET',
-        headers: API_HEADER,
+      // Pass contributor as a search param as per instruction.
+      const url = new URL(API_ENDPOINTS.AdminClientData, window.location.origin);
+      if (orgNameParam) {
+        url.searchParams.append('contributor', orgNameParam);
+      }
+      const resp = await axios.get(url.toString(), {
+        headers: getAPI_HEADER(),
       });
-      if (!resp.ok) throw new Error(`API Error: ${resp.status}`);
-      const json = await resp.json();
+      // Axios resolves with .data (not .json())
+      const json = resp.data;
       setRecords(Array.isArray(json.data) ? json.data : Array.isArray(json) ? json : []);
     } catch (e: any) {
       showToast(`Failed to load records: ${e.message || 'Unknown error'}`, 'error');
@@ -348,7 +401,7 @@ const ServiceRequest: React.FC = () => {
           <div className="flex flex-wrap items-center gap-3 shrink-0">
             <button
               type="button"
-              onClick={fetchAllRecords}
+              onClick={() => organizationName && fetchAllRecords(organizationName)}
               disabled={loading}
               className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 backdrop-blur-md border border-white/20 text-xs font-bold text-white transition-all cursor-pointer shadow-sm disabled:opacity-50"
               title="Reload live records from server"

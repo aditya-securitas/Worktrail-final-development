@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { useAuth } from '../useAuth'
 import DashboardCards, { type DashboardStats } from '../Components/DashboardCards'
 import DashboardCharts, { TransactionTelemetryChart, type ProgressionPoint } from '../Components/DashboardCharts'
-import { API_ENDPOINTS, axios,API_HEADER } from '../endpoint'
+import { API_ENDPOINTS, axios,getAPI_HEADER } from '../endpoint'
 
 type AdminAPIStat = {
   ColumnName: string
@@ -79,7 +79,7 @@ function AdminDashboard() {
       axios.get(
         API_ENDPOINTS.AdminDash,
         {
-          headers: API_HEADER
+          headers: getAPI_HEADER()
         }
       )
         .then((res) => {
@@ -111,7 +111,6 @@ function AdminDashboard() {
     return () => { ignore = true }
   }, [isSuperAdmin])
 
-  // Fetch Payment Analytics Data (TRANSACTION & REVENUE ANALYTICS)
   useEffect(() => {
     let ignore = false
     if (isSuperAdmin) {
@@ -125,7 +124,7 @@ function AdminDashboard() {
           toDate
         },
         {
-          headers: API_HEADER
+          headers: getAPI_HEADER()
         }
       )
       .then((res) => {
@@ -155,7 +154,6 @@ function AdminDashboard() {
     return () => { ignore = true }
   }, [isSuperAdmin, dateRange])
 
-  // Fetch Appeals & Verification Progression Chart Data
   useEffect(() => {
     let ignore = false
     if (isSuperAdmin) {
@@ -169,7 +167,7 @@ function AdminDashboard() {
           toDate
         },
         {
-          headers: API_HEADER
+          headers: getAPI_HEADER()
         }
       ).then(res => {
         if (ignore) return

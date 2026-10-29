@@ -19,7 +19,7 @@ import {
   Globe,
   Receipt,
   ClipboardList,
-  X
+  X,Network
 } from 'lucide-react'
 import securitasLogo from '../assets/Img/logo_w.png'
 
@@ -57,8 +57,7 @@ function Sidebar({ state, onClose, userType, menu, isLoading, error }: SidebarPr
   const menuItems = flattenMenu(resolvedMenu)
 
   const handleLogout = () => {
-    logout()
-    navigate('/login', { replace: true })
+    logout(false)
   }
 
   // Get matching Lucide icon based on menu item route or component name
@@ -68,6 +67,7 @@ function Sidebar({ state, onClose, userType, menu, isLoading, error }: SidebarPr
     if (route.includes('createnew')) return UserCheck
     if (route.includes('candidateverification') || comp.includes('candidateverification')) return UserCheck
     if (comp.includes('dashboard')) return LayoutGrid
+    if (route.includes('FacilitatorManage')) return Network
     if (comp.includes('servicerequest')) return ShieldCheck
     if (comp.includes('addemployee')) return UserPlus
     if (comp.includes('orgmaster')) return Building2
@@ -89,6 +89,7 @@ function Sidebar({ state, onClose, userType, menu, isLoading, error }: SidebarPr
     if (route.includes('createnew')) return 'Create New'
     if (route.includes('candidateverification') || comp.includes('candidateverification')) return 'Candidate Verification'
     if (comp.includes('dashboard')) return 'Dashboard'
+     if (route.includes('facilitatormanage')) return 'Facilitator Manage'
     if (comp.includes('servicerequest')) return 'Service Requests'
     if (comp.includes('addemployee')) return 'Add Employee'
     if (comp.includes('orgmaster')) return 'Org Master'
@@ -100,6 +101,7 @@ function Sidebar({ state, onClose, userType, menu, isLoading, error }: SidebarPr
     if (comp.includes('privacypolicy')) return 'Privacy Policy'
     if (comp.includes('termsandconditions')) return 'Terms & Conditions'
     if (comp.includes('otherservices')) return 'Other Services'
+    
     return item.components.replace(/\.tsx?$/, '').replace(/([a-z])([A-Z])/g, '$1 $2')
   }
 

@@ -24,7 +24,7 @@ import {
 import * as XLSX from 'xlsx';
 import { useAuth } from '../useAuth';
 import { OrgLogo } from './OrgLogo';
-import { API_ENDPOINTS, API_HEADER } from '../endpoint';
+import { API_ENDPOINTS, getAPI_HEADER } from '../endpoint';
 import axios from 'axios';
 
 // Types
@@ -104,11 +104,10 @@ const Contributor: React.FC = () => {
     setError(null);
 
     try {
-      // 1. Fetch Organizations -- restrict to API-provided organizations only!
       let orgList: ContributorOrg[] = [];
       try {
         const orgRes = await axios.get(API_ENDPOINTS.OrgmasterData, {
-          headers: API_HEADER
+          headers: getAPI_HEADER()
         });
         if (orgRes && Array.isArray(orgRes.data?.data)) {
           orgList = orgRes.data.data.map((item: any) => ({
@@ -123,10 +122,9 @@ const Contributor: React.FC = () => {
       }
       setOrganizations(orgList);
 
-      // 2. Fetch Contributor Accounts (Admins/Users)
       try {
         const adminRes = await axios.get(API_ENDPOINTS.OrgmasterData, {
-          headers: API_HEADER
+          headers: getAPI_HEADER()
         });
         if (adminRes && Array.isArray(adminRes.data?.data)) {
           setContributorAccounts(adminRes.data.data);
@@ -135,18 +133,17 @@ const Contributor: React.FC = () => {
         console.warn('Could not fetch contributor accounts:', adminErr);
       }
 
-      // 3. Fetch Records only for relevant orgs (those in orgList)
+
       const uniqueContributorNames = Array.from(
         new Set(orgList.map((o) => o.OrganizationName.trim()).filter(Boolean))
       );
 
-      // Fetch records for each contributor concurrently (only those in the org API!)
       const recordPromises = uniqueContributorNames.map(async (companyName) => {
         try {
           const result = await axios.post(
             API_ENDPOINTS.ContributorEmpSearch,
             { Contributor: companyName },
-            { headers: API_HEADER }
+            { headers: getAPI_HEADER() }
           );
           // Expecting data as result.data.data
           const data = result.data?.data;

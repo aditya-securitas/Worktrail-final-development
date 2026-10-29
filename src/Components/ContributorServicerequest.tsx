@@ -23,7 +23,8 @@ import {
   RotateCcw,
   Sparkles,
 } from 'lucide-react'
-import { API_ENDPOINTS,API_HEADER } from '../endpoint'
+import { API_ENDPOINTS,API_HEADER,getAPI_HEADER } from '../endpoint'
+import axios from 'axios'
 
 type DynamicRequestRow = Array<{
   Id: number
@@ -95,7 +96,6 @@ const ContributorServicerequest: React.FC = () => {
     setCurrentPage(1)
   }, [searchQuery, statusFilter, pageSize])
 
-  // Fetch Requests from API
   const fetchRequests = () => {
     if (!contributorName) return
 
@@ -123,16 +123,14 @@ const ContributorServicerequest: React.FC = () => {
       reqBody.Downloadstatus = ''
     }
 
-    fetch(API_ENDPOINTS.ContributorServiceRequest, {
-      method: 'POST',
-      headers: API_HEADER,
-      body: JSON.stringify(reqBody),
-    })
-      .then(async (resp) => {
-        if (!resp.ok) {
-          throw new Error('Could not fetch requests')
-        }
-        const apiData: APIResponse = await resp.json()
+    axios
+      .post(
+        API_ENDPOINTS.ContributorServiceRequest,
+        reqBody,
+        { headers: getAPI_HEADER() }
+      )
+      .then((resp) => {
+        const apiData: APIResponse = resp.data
         if (apiData && Array.isArray(apiData.data)) {
           setRequests(apiData.data)
         } else {
@@ -140,7 +138,11 @@ const ContributorServicerequest: React.FC = () => {
         }
       })
       .catch((err) => {
-        setError(err.message || 'Error loading data')
+        const message =
+          (err.response && err.response.data && err.response.data.message) ||
+          err.message ||
+          'Error loading data'
+        setError(message)
         setRequests([])
       })
       .finally(() => {
@@ -223,8 +225,33 @@ const ContributorServicerequest: React.FC = () => {
     return filteredRequests.slice(start, start + pageSize)
   }, [filteredRequests, currentPage, pageSize])
 
-  // Dynamic Table Headers
-  const tableHeaders = requests.length ? requests[0].map((col) => col.DisplayFieldName) : []
+  // Dynamic Table Column Schema: unify schema across all rows so missing/partial fields still align properly
+  const tableColumns = useMemo(() => {
+    const seen = new Set<string>()
+    const cols: { key: string; label: string; dbField: string }[] = []
+
+    requests.forEach((row) => {
+      if (Array.isArray(row)) {
+        row.forEach((col) => {
+          const key = (col.DisplayFieldName || col.DBFieldName || '').trim()
+          if (key && !seen.has(key.toLowerCase())) {
+            seen.add(key.toLowerCase())
+            cols.push({
+              key,
+              label: col.DisplayFieldName || col.DBFieldName,
+              dbField: col.DBFieldName || '',
+            })
+          }
+        })
+      }
+    })
+
+    return cols
+  }, [requests])
+
+  const tableHeaders = useMemo(() => {
+    return tableColumns.map((col) => col.label)
+  }, [tableColumns])
 
   // Smart Cell Content Renderer with Securitas Color Badges
   const renderCellContent = (col: { DBFieldName: string; DisplayFieldName: string; DBFieldData: string | null }) => {
@@ -634,9 +661,9 @@ const ContributorServicerequest: React.FC = () => {
                 <thead>
                   <tr className="bg-slate-50/80 border-b border-slate-200 text-[10px] font-extrabold uppercase tracking-widest text-slate-400">
                     <th className="px-6 py-4 w-12 text-center">#</th>
-                    {tableHeaders.map((header, idx) => (
-                      <th key={header + idx} className="px-6 py-4 whitespace-nowrap">
-                        {header}
+                    {tableColumns.map((col, idx) => (
+                      <th key={col.key + idx} className="px-6 py-4 whitespace-nowrap">
+                        {col.label}
                       </th>
                     ))}
                     <th className="px-6 py-4 text-right w-24">Action</th>
@@ -658,16 +685,25 @@ const ContributorServicerequest: React.FC = () => {
                           {globalIdx}
                         </td>
 
-                        {/* Dynamic Column Values */}
-                        {row.map((col, colIdx) => (
-                          <td
-                            key={col.DBFieldName + colIdx}
-                            className="px-6 py-3.5 whitespace-nowrap"
-                            style={{ verticalAlign: 'middle' }}
-                          >
-                            {renderCellContent(col)}
-                          </td>
-                        ))}
+                        {/* Standardized Column Values mapped to Table Headers */}
+                        {tableColumns.map((headerCol, colIdx) => {
+                          const cell = row.find(
+                            (c) =>
+                              (c.DisplayFieldName && c.DisplayFieldName.toLowerCase() === headerCol.label.toLowerCase()) ||
+                              (c.DBFieldName && headerCol.dbField && c.DBFieldName.toLowerCase() === headerCol.dbField.toLowerCase()) ||
+                              (c.DisplayFieldName || c.DBFieldName || '').trim().toLowerCase() === headerCol.key.toLowerCase()
+                          )
+
+                          return (
+                            <td
+                              key={headerCol.key + colIdx}
+                              className="px-6 py-3.5 whitespace-nowrap"
+                              style={{ verticalAlign: 'middle' }}
+                            >
+                              {cell ? renderCellContent(cell) : <span className="text-slate-300 italic font-normal">—</span>}
+                            </td>
+                          )
+                        })}
 
                         {/* Row Action (View Details Modal) */}
                         <td className="px-6 py-3.5 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>

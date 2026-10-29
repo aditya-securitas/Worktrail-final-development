@@ -1,13 +1,23 @@
+import rawAxios from 'axios';
+
 /**
  * Lightweight Axios-compatible HTTP client & API Endpoints.
  * Pure fetch implementation with zero external dependencies.
  */
 
-
-// API Header to be used in API requests, exported for reuse
+// Main API base headers (without the token)
 export const API_HEADER = {
   APIKEY: "Securitas@#!1234",
   "Content-Type": "application/json",
+};
+
+// Helper to produce headers including Authorization token if available
+export const getAPI_HEADER = (): Record<string, string> => {
+  const token = typeof window !== "undefined" ? localStorage.getItem('worktrail_token') : null;
+  return {
+    ...API_HEADER,
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
 };
 
 export interface AxiosRequestConfig {
@@ -16,6 +26,8 @@ export interface AxiosRequestConfig {
   params?: Record<string, any>
   data?: any
   timeout?: number
+  _retry?: boolean
+  _isRetry?: boolean
   [key: string]: any
 }
 
@@ -71,7 +83,64 @@ export class AxiosClient {
     const data = ct.includes('application/json') ? await res.json().catch(() => null) : await res.text().catch(() => '')
     let axiosRes: AxiosResponse<T> = { data, status: res.status, statusText: res.statusText, headers: res.headers, config: conf }
 
+    // Sliding Session: Pick up refreshed token from response header if present
+    const refreshedToken = res.headers.get('x-refreshed-token') || res.headers.get('X-Refreshed-Token')
+    if (refreshedToken && typeof window !== 'undefined') {
+      localStorage.setItem('worktrail_token', refreshedToken)
+      localStorage.setItem('worktrail_last_activity', String(Date.now()))
+      window.dispatchEvent(new CustomEvent('worktrail-token-refreshed', { detail: { token: refreshedToken } }))
+    }
+
     if (!res.ok) {
+      if (res.status === 401 && typeof window !== 'undefined') {
+        const isAuthUrl = /login|verifyotp|verifyloginotp|auth\/refresh|auth\/logout/i.test(url)
+        const lastActivity = Number(localStorage.getItem('worktrail_last_activity') || '0')
+        const isRecentlyActive = (Date.now() - lastActivity) < 10 * 60 * 1000
+        const isRetry = Boolean((conf as any)._isRetry)
+
+        // If user was active recently, attempt transparent token refresh and retry
+        if (!isAuthUrl && !isRetry && isRecentlyActive) {
+          const currentToken = localStorage.getItem('worktrail_token')
+          if (currentToken) {
+            try {
+              const refreshRes = await fetch(API_ENDPOINTS.auth.refresh, {
+                method: 'POST',
+                headers: {
+                  APIKEY: 'Securitas@#!1234',
+                  Authorization: `Bearer ${currentToken}`
+                }
+              })
+              if (refreshRes.ok) {
+                const refreshData = await refreshRes.json()
+                if (refreshData?.token) {
+                  localStorage.setItem('worktrail_token', refreshData.token)
+                  localStorage.setItem('worktrail_last_activity', String(Date.now()))
+                  window.dispatchEvent(new CustomEvent('worktrail-token-refreshed', { detail: { token: refreshData.token } }))
+                  return await this.request({
+                    ...cfg,
+                    _isRetry: true,
+                    headers: {
+                      ...cfg.headers,
+                      Authorization: `Bearer ${refreshData.token}`
+                    }
+                  })
+                }
+              }
+            } catch {
+              // Refresh failed, proceed to dispatch session expired
+            }
+          }
+        }
+
+        // Dispatch custom session expired event
+        window.dispatchEvent(new CustomEvent('worktrail-session-expired', {
+          detail: {
+            status: 401,
+            code: data?.code || 'SESSION_EXPIRED',
+            message: data?.message || 'Session expired. Please log in again.'
+          }
+        }))
+      }
       const err: any = new Error(data?.message || `Request failed with status code ${res.status}`)
       err.response = axiosRes
       err.config = conf
@@ -91,20 +160,100 @@ export class AxiosClient {
 }
 
 //export const STAGE_URL = 'https://worktrail.ai/api'
-export const STAGE_URL = 'http://10.80.0.83:3001/api'
+//export const STAGE_URL = 'http://10.80.0.83:3001/api'
+export const STAGE_URL = 'http://localhost:3001/api'
 
 export const apiClient = new AxiosClient({
   baseURL: STAGE_URL,
-  headers: { ...API_HEADER },
+  headers: getAPI_HEADER(),
 })
 
 apiClient.interceptors.request.use((config) => {
-  const token = localStorage.getItem('worktrail_token')
-  if (token) {
-    config.headers = { ...config.headers, Authorization: `Bearer ${token}` }
+  // Use the helper to guarantee up-to-date token every call
+  config.headers = {
+    ...API_HEADER,
+    ...(typeof window !== "undefined" && localStorage.getItem("worktrail_token")
+      ? { Authorization: `Bearer ${localStorage.getItem("worktrail_token")}` }
+      : {}),
+    ...config.headers,
   }
   return config
 })
+
+// Configure global npm axios to support sliding session and auto-refresh
+rawAxios.interceptors.request.use((config) => {
+  const token = typeof window !== 'undefined' ? localStorage.getItem('worktrail_token') : null
+  if (token && !config.headers?.Authorization && !config.headers?.authorization) {
+    config.headers = config.headers || {}
+    config.headers.Authorization = `Bearer ${token}`
+  }
+  if (!config.headers?.APIKEY && !config.headers?.apikey) {
+    config.headers = config.headers || {}
+    config.headers.APIKEY = 'Securitas@#!1234'
+  }
+  return config
+})
+
+rawAxios.interceptors.response.use(
+  (response) => {
+    const refreshedToken = response.headers?.['x-refreshed-token'] || response.headers?.['X-Refreshed-Token']
+    if (refreshedToken && typeof window !== 'undefined') {
+      localStorage.setItem('worktrail_token', refreshedToken)
+      localStorage.setItem('worktrail_last_activity', String(Date.now()))
+      window.dispatchEvent(new CustomEvent('worktrail-token-refreshed', { detail: { token: refreshedToken } }))
+    }
+    return response
+  },
+  async (error) => {
+    const originalRequest = error.config
+    if (error.response?.status === 401 && !originalRequest?._retry) {
+      const url = String(originalRequest?.url || '')
+      const isAuthUrl = /login|verifyotp|verifyloginotp|auth\/refresh|auth\/logout/i.test(url)
+      const lastActivity = Number(typeof window !== 'undefined' ? localStorage.getItem('worktrail_last_activity') || '0' : '0')
+      const isRecentlyActive = (Date.now() - lastActivity) < 10 * 60 * 1000
+
+      if (!isAuthUrl && isRecentlyActive) {
+        originalRequest._retry = true
+        const currentToken = typeof window !== 'undefined' ? localStorage.getItem('worktrail_token') : null
+        if (currentToken) {
+          try {
+            const refreshRes = await fetch(API_ENDPOINTS.auth.refresh, {
+              method: 'POST',
+              headers: {
+                APIKEY: 'Securitas@#!1234',
+                Authorization: `Bearer ${currentToken}`
+              }
+            })
+            if (refreshRes.ok) {
+              const refreshData = await refreshRes.json()
+              if (refreshData?.token) {
+                localStorage.setItem('worktrail_token', refreshData.token)
+                localStorage.setItem('worktrail_last_activity', String(Date.now()))
+                window.dispatchEvent(new CustomEvent('worktrail-token-refreshed', { detail: { token: refreshData.token } }))
+                originalRequest.headers = originalRequest.headers || {}
+                originalRequest.headers.Authorization = `Bearer ${refreshData.token}`
+                return rawAxios(originalRequest)
+              }
+            }
+          } catch {
+            // refresh failed
+          }
+        }
+      }
+
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('worktrail-session-expired', {
+          detail: {
+            status: 401,
+            code: error.response?.data?.code || 'SESSION_EXPIRED',
+            message: error.response?.data?.message || 'Session expired. Please log in again.'
+          }
+        }))
+      }
+    }
+    return Promise.reject(error)
+  }
+)
 
 export const axios = {
   create: (config?: AxiosRequestConfig) => new AxiosClient(config),
@@ -115,12 +264,16 @@ export const axios = {
   patch: (url: string, data?: any, config?: AxiosRequestConfig) => apiClient.patch(url, data, config),
 }
 
+
 export const API_ENDPOINTS = {
   auth: {
-    login: `${STAGE_URL}/login`,
+    login: `${STAGE_URL}/Login`,
+    loginAlt: `${STAGE_URL}/login`,
     register: `${STAGE_URL}/Register`,
     logout: `${STAGE_URL}/auth/logout`,
+    session: `${STAGE_URL}/auth/session`,
     me: `${STAGE_URL}/auth/me`,
+    refresh: `${STAGE_URL}/auth/refresh`,
     verifyLoginOtp: `${STAGE_URL}/VerifyLoginOtp`,
     verifyRegistrationOtp: `${STAGE_URL}/VerifyRegistrationOtp`,
     requestPasswordReset: `${STAGE_URL}/RequestPasswordReset`,
@@ -130,6 +283,7 @@ export const API_ENDPOINTS = {
   payments: {
     createOrder: `${STAGE_URL}/Payment/CreateOrder`,
     verify: `${STAGE_URL}/Payment/Verify`,
+    failure: `${STAGE_URL}/Payment/Failure`,
     transaction: (orderId: string) => `${STAGE_URL}/Payment/Transaction/${encodeURIComponent(orderId)}`,
   },
   clientEmpData: `${STAGE_URL}/ClientEmpData`,
@@ -158,9 +312,19 @@ export const API_ENDPOINTS = {
   ContributorDash : `${STAGE_URL}/ContributorDash`,
   AdminRequestProgress:`${STAGE_URL}/AdminRequestProgress`,
   AdminDash:`${STAGE_URL}/AdminDash`,
-  PaymentAdminData:`${STAGE_URL}/PaymentAdminData`
-
-
+  PaymentAdminData:`${STAGE_URL}/PaymentAdminData`,
+  FacilitatorsData:`${STAGE_URL}/FacilitatorsData`,
+  FacilitatorStatus:`${STAGE_URL}/FacilitatorStatus`,
+  FacilitatorsMapData:`${STAGE_URL}/FacilitatorsMapData`,
+  MapFacilitatorToOrg:`${STAGE_URL}/MapFacilitatorToOrg`,
+  DeleteFacilitatorOrgMap:`${STAGE_URL}/DeleteFacilitatorOrgMap`,
+  CreateFacilitator:`${STAGE_URL}/CreateFacilitator`,
+  FacilitatorCommentsUpdate:`${STAGE_URL}/FacilitatorCommentsUpdate`,
+  OrgsByFacilitator:`${STAGE_URL}/OrgsByFacilitator`,
+  ContactUS:`${STAGE_URL}/ContactUS`,
+  FascilatorComments:`${STAGE_URL}/FascilatorComments`,
+  FascilatorDashboard:`${STAGE_URL}/FascilatorDashboard`,
+  FacilitatorDashboard:`${STAGE_URL}/FacilitatorDashboard`
 } as const
 
 export type ApiEndpoint =

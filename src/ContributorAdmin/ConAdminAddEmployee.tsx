@@ -21,7 +21,22 @@ import {
     Check,
     AlertCircle
 } from "lucide-react";
-import { API_ENDPOINTS,API_HEADER } from "../endpoint";
+import { API_ENDPOINTS,getAPI_HEADER } from "../endpoint";
+
+const logApiEndpoint = (endpoint: string) => {
+    console.log("[ConAdminAddEmployee] API request:", endpoint);
+};
+
+const logApiPayload = (endpoint: string, payload: unknown) => {
+    console.log("[ConAdminAddEmployee] API request payload:", endpoint, payload);
+};
+
+const logApiResponse = (endpoint: string, response: { status?: number; data?: unknown }) => {
+    console.log("[ConAdminAddEmployee] API response:", endpoint, {
+        status: response.status,
+        data: response.data
+    });
+};
 
 // Custom button style
 const btnClass = "inline-flex items-center justify-center h-9 px-5 bg-gradient-to-r from-emerald-500 to-indigo-600 hover:brightness-110 active:scale-[0.98] text-white font-bold text-[11px] tracking-wider uppercase rounded-full shadow-md hover:shadow-lg transition-all duration-200 cursor-pointer select-none outline-none disabled:grayscale disabled:opacity-50 disabled:cursor-not-allowed";
@@ -141,11 +156,7 @@ const sanitizeInput = (name: string, value: string): string => {
     return value;
 };
 
-/**
- * UpdateEmployeeFormV2
- * Fetches record on open, renders fields with DisplayFieldName and values (DBFieldData) from edit API.
- * Hides EmployeeCode field in the UI but keeps it in the form data for payload.
- */
+
 function UpdateEmployeeFormV2({
     employeeCode,
     contributor,
@@ -165,7 +176,6 @@ function UpdateEmployeeFormV2({
     const [errors, setErrors] = useState<Record<string, string>>({});
     const [touched, setTouched] = useState<Record<string, boolean>>({});
 
-    // Fetch employee edit data on mount
     useEffect(() => {
         async function fetchEditData() {
             setLoading(true);
@@ -174,11 +184,14 @@ function UpdateEmployeeFormV2({
                 const reqBody: Record<string, string> = {};
                 reqBody["EmployeeCode"] = employeeCode;
                 reqBody["Contributor"] = contributor;
+                logApiEndpoint(API_ENDPOINTS.ContributorEditData);
+                logApiPayload(API_ENDPOINTS.ContributorEditData, reqBody);
                 const { data } = await axios.post(
                     API_ENDPOINTS.ContributorEditData,
                     reqBody,
-                    { headers: API_HEADER }
+                    { headers: getAPI_HEADER() }
                 );
+                console.log("[ConAdminAddEmployee] API response:", API_ENDPOINTS.ContributorEditData, data);
                 if (!data || !Array.isArray(data.data)) {
                     throw new Error(data?.message || data?.error || "Edit data could not be loaded!");
                 }
@@ -193,6 +206,7 @@ function UpdateEmployeeFormV2({
                 setTouched({});
                 setErrors({});
             } catch (err: any) {
+                if (err?.response) logApiResponse(API_ENDPOINTS.ContributorEditData, err.response);
                 toastHandler(err?.message || "Failed to load employee data.", "error");
                 setFieldConfigs([]);
                 setForm({});
@@ -309,33 +323,35 @@ function UpdateEmployeeFormV2({
             fieldConfigs.forEach((field: any) => {
                 payload[field.DBFieldName] = form[field.DBFieldName];
             });
+            payload.EmployeeCode = String(form.EmployeeCode || employeeCode).trim();
             payload["Contributor"] = form.Contributor || contributor;
 
             // API: send as array (like add), to ContributorData API
-            const resp = await fetch(API_ENDPOINTS.ContributorData, {
-                method: "POST",
-                headers: API_HEADER,
-                body: JSON.stringify([payload])
-            });
-            const resText = await resp.text();
-            let parsedBody: any = null;
-            try { parsedBody = JSON.parse(resText); } catch { parsedBody = resText; }
-            if (!resp.ok) {
-                let detail = "";
-                if (parsedBody && typeof parsedBody === "object") {
-                    detail = parsedBody.message || parsedBody.error || parsedBody.msg || parsedBody.detail;
-                } else if (typeof parsedBody === "string" && parsedBody.trim() !== "") {
-                    detail = parsedBody;
-                }
-                if (resp.status === 409) {
-                    throw new Error(
-                        detail && detail.length < 200
-                            ? `Conflict (409): ${detail}`
-                            : `Conflict. Record already exists.`
-                    );
-                }
-                throw new Error(detail || `Failed to update employee (${resp.status})`);
+            const axiosConfig = {
+                headers: getAPI_HEADER(),
+                validateStatus: (status: number) => status >= 200 && status < 400
+            };
+
+            logApiEndpoint(API_ENDPOINTS.ContributorData);
+            logApiPayload(API_ENDPOINTS.ContributorData, [payload]);
+            const response = await axios.post(API_ENDPOINTS.ContributorData, [payload], axiosConfig);
+            logApiResponse(API_ENDPOINTS.ContributorData, response);
+
+            const results = Array.isArray(response.data?.results) ? response.data.results : [];
+            const failedResult = results.find((result: any) => result?.status === "fail");
+            if (response.status >= 300 || failedResult) {
+                const responseMessage =
+                    typeof response.data === "string"
+                        ? response.data
+                        : response.data?.message || response.data?.error;
+                throw new Error(
+                    failedResult?.message ||
+                    failedResult?.error ||
+                    responseMessage ||
+                    "The server could not update this employee."
+                );
             }
+
             toastHandler("Record updated successfully!", "success");
             setTimeout(() => onSuccess && onSuccess(), 1000);
         } catch (err: any) {
@@ -533,24 +549,28 @@ export default function ConAdminAddEmployee() {
     const [dynamicFields, setDynamicFields] = useState<{ DBFieldName: string; DisplayFieldName: string }[]>([]);
     const [dynamicFieldOptions, setDynamicFieldOptions] = useState<{ [k: string]: { label: string; value: string }[] }>({});
 
-    // When company changes or panel opened, fetch dynamic fields
     useEffect(() => {
         if (activePanel === "bulk" || activePanel === "new" || activePanel === "edit") {
             (async () => {
                 try {
                     const contrib = user?.CompanyName || company || initialCompany;
-                    const resp = await fetch(API_ENDPOINTS.ContributorAdminFormDynamic, {
-                        method: "POST",
-                        headers: API_HEADER,
-                        body: JSON.stringify({ Contributor: contrib })
-                    });
-                    const data = await resp.json();
-                    if (resp.ok && Array.isArray(data.data)) {
+                    logApiEndpoint(API_ENDPOINTS.ContributorAdminFormDynamic);
+                    logApiPayload(API_ENDPOINTS.ContributorAdminFormDynamic, { Contributor: contrib });
+                    const resp = await axios.post(
+                        API_ENDPOINTS.ContributorAdminFormDynamic,
+                        { Contributor: contrib },
+                        { headers: getAPI_HEADER() }
+                    );
+                    logApiResponse(API_ENDPOINTS.ContributorAdminFormDynamic, resp);
+                    const data = resp.data;
+                    if (Array.isArray(data.data)) {
                         setDynamicFields(data.data);
                     } else {
                         setDynamicFields([]);
                     }
-                } catch (e) {
+                } catch (e: any) {
+                    if (e?.response) logApiResponse(API_ENDPOINTS.ContributorAdminFormDynamic, e.response);
+                    else console.error("[ConAdminAddEmployee] API request failed:", API_ENDPOINTS.ContributorAdminFormDynamic, e?.message);
                     setDynamicFields([]);
                 }
             })();
@@ -746,15 +766,26 @@ export default function ConAdminAddEmployee() {
             if (contributorVal) {
                 bodyPayload.Contributor = contributorVal;
             }
-            const response = await fetch(API_ENDPOINTS.ContributorEmpSearch, {
-                method: "POST",
-                headers: API_HEADER,
-                body: JSON.stringify(bodyPayload)
-            });
-            const resText = await response.text();
-            let data: any = null;
-            try { data = JSON.parse(resText); } catch { data = null; }
-            if (response.ok && data) {
+            let response;
+            try {
+                logApiEndpoint(API_ENDPOINTS.ContributorEmpSearch);
+                logApiPayload(API_ENDPOINTS.ContributorEmpSearch, bodyPayload);
+                response = await axios.post(API_ENDPOINTS.ContributorEmpSearch, bodyPayload, { headers: getAPI_HEADER() });
+                logApiResponse(API_ENDPOINTS.ContributorEmpSearch, response);
+            } catch (axiosError: any) {
+                // If axios throws for HTTP non-2xx, catch and parse response
+                if (axiosError.response) {
+                    response = axiosError.response;
+                    logApiResponse(API_ENDPOINTS.ContributorEmpSearch, response);
+                } else {
+                    throw axiosError;
+                }
+            }
+
+            let data: any = response?.data || null;
+            const ok = response?.status >= 200 && response?.status < 300;
+
+            if (ok && data) {
                 const results = Array.isArray(data.data)
                     ? data.data
                     : data.data && typeof data.data === "object"
@@ -772,10 +803,12 @@ export default function ConAdminAddEmployee() {
                 setTablePage(1);
                 const errorMsg = (data && typeof data === "object" && (data.message || data.error))
                     ? (data.message || data.error)
-                    : `Employee not found (${response.status || 404}).`;
+                    : `Employee not found (${response?.status || 404}).`;
                 showToast(errorMsg, "error");
             }
         } catch (err: any) {
+            if (err?.response) logApiResponse(API_ENDPOINTS.ContributorEmpSearch, err.response);
+            else console.error("[ConAdminAddEmployee] API request failed:", API_ENDPOINTS.ContributorEmpSearch, err?.message);
             showToast(err?.message || "Failed to search employee.", "error");
             setSearchResults([]);
             setAllEmployeesResults(null);
@@ -792,27 +825,45 @@ export default function ConAdminAddEmployee() {
         setTablePage(1);
         try {
             const contributorVal = (user?.CompanyName || initialCompany || company || "Securitas India").trim();
-            const dynResp = await fetch(API_ENDPOINTS.ContributorAdminFormDynamic, {
-                method: "POST",
-                headers: API_HEADER,
-                body: JSON.stringify({ Contributor: contributorVal })
-            });
-            const dynDataRaw = await dynResp.text();
-            let dynData: any = null;
-            try { dynData = JSON.parse(dynDataRaw); } catch { dynData = null; }
+
+            let dynResponse;
+            try {
+                logApiEndpoint(API_ENDPOINTS.ContributorAdminFormDynamic);
+                const payload = { Contributor: contributorVal };
+                logApiPayload(API_ENDPOINTS.ContributorAdminFormDynamic, payload);
+                dynResponse = await axios.post(API_ENDPOINTS.ContributorAdminFormDynamic, payload, { headers: getAPI_HEADER() });
+                logApiResponse(API_ENDPOINTS.ContributorAdminFormDynamic, dynResponse);
+            } catch (axiosError: any) {
+                if (axiosError.response) {
+                    dynResponse = axiosError.response;
+                    logApiResponse(API_ENDPOINTS.ContributorAdminFormDynamic, dynResponse);
+                } else {
+                    throw axiosError;
+                }
+            }
+            let dynData: any = dynResponse?.data || null;
             let fetchedDynamicFields: { DBFieldName: string; DisplayFieldName: string }[] = [];
-            if (dynResp.ok && Array.isArray(dynData?.data)) {
+            if (dynResponse?.status >= 200 && dynResponse?.status < 300 && Array.isArray(dynData?.data)) {
                 fetchedDynamicFields = dynData.data;
             }
             setDynamicFields(fetchedDynamicFields);
-            const empResp = await fetch(API_ENDPOINTS.ContributorEmpSearch, {
-                method: "POST",
-                headers: API_HEADER,
-                body: JSON.stringify({ Contributor: contributorVal })
-            });
-            const empRaw = await empResp.text();
-            let empData: any = null;
-            try { empData = JSON.parse(empRaw); } catch { empData = null; }
+
+            let empResponse;
+            try {
+                logApiEndpoint(API_ENDPOINTS.ContributorEmpSearch);
+                const payload = { Contributor: contributorVal };
+                logApiPayload(API_ENDPOINTS.ContributorEmpSearch, payload);
+                empResponse = await axios.post(API_ENDPOINTS.ContributorEmpSearch, payload, { headers: getAPI_HEADER() });
+                logApiResponse(API_ENDPOINTS.ContributorEmpSearch, empResponse);
+            } catch (axiosError: any) {
+                if (axiosError.response) {
+                    empResponse = axiosError.response;
+                    logApiResponse(API_ENDPOINTS.ContributorEmpSearch, empResponse);
+                } else {
+                    throw axiosError;
+                }
+            }
+            let empData: any = empResponse?.data || null;
             let results = Array.isArray(empData?.data)
                 ? empData.data
                 : empData?.data && typeof empData.data === "object"
@@ -916,6 +967,8 @@ export default function ConAdminAddEmployee() {
             );
             if (missingRequired) {
                 const msg = `A row is missing required field: "${missingRequired.DisplayFieldName}"`;
+                console.log("Current Row:", normalizedRows[0]);
+                console.log("Keys:", Object.keys(normalizedRows[0]));
                 console.error("[handleBulkSubmit] Client-side error:", msg);
                 throw new Error(msg);
             }
@@ -939,11 +992,14 @@ export default function ConAdminAddEmployee() {
             // Axios POST request
             let response, parsedBody;
             try {
+                logApiEndpoint(API_ENDPOINTS.ContributorData);
+                logApiPayload(API_ENDPOINTS.ContributorData, normalizedRows);
                 response = await axios.post(API_ENDPOINTS.ContributorData, normalizedRows, {
-                    headers: API_HEADER,
+                    headers: getAPI_HEADER(),
                     validateStatus: () => true
                 });
                 parsedBody = response.data;
+                logApiResponse(API_ENDPOINTS.ContributorData, response);
                 console.log("[handleBulkSubmit] API response status:", response.status);
                 console.log("[handleBulkSubmit] API response body:", parsedBody);
             } catch (err: any) {
@@ -952,6 +1008,7 @@ export default function ConAdminAddEmployee() {
                 if (err?.response) {
                     console.error("[handleBulkSubmit] Server-side error: Response status:", err.response.status);
                     console.error("[handleBulkSubmit] Server-side error: Response data:", err.response.data);
+                    logApiResponse(API_ENDPOINTS.ContributorData, err.response);
                 }
 
                 let msg = err?.response?.data?.message || err?.response?.data?.error || err?.message || "Bulk upload failed";
@@ -1074,10 +1131,13 @@ export default function ConAdminAddEmployee() {
         try {
             const normalized = normalizeBulkRow(form, form.Contributor);
             console.log(normalized);
+            logApiEndpoint(API_ENDPOINTS.ContributorData);
+            logApiPayload(API_ENDPOINTS.ContributorData, [normalized]);
             const response = await axios.post(API_ENDPOINTS.ContributorData, [normalized], {
-                headers: API_HEADER,
+                headers: getAPI_HEADER(),
                 validateStatus: () => true // We'll handle error cases manually
             });
+            logApiResponse(API_ENDPOINTS.ContributorData, response);
             let parsedBody: any = response.data;
             const status = response.status;
             if (status < 200 || status >= 300) {
@@ -1805,7 +1865,7 @@ export default function ConAdminAddEmployee() {
                     {activePanel === "edit" && canEdit && editEmployeeCode && (
                         <UpdateEmployeeFormV2
                             employeeCode={editEmployeeCode}
-                            contributor={user?.CompanyName || initialCompany}
+                            contributor={editEmployee?.Contributor || editEmployee?.contributor || user?.CompanyName || initialCompany}
                             dynamicFields={dynamicFields}
                             showContributorField={showContributorField}
                             showCompanyDropdown={showCompanyDropdown}

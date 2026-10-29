@@ -24,7 +24,7 @@ import {
   analyzeCandidateData as originalAnalyzeCandidateData,
   type VerificationRecord
 } from './CandidateVerificationForm'
-import { axios, API_ENDPOINTS } from '../endpoint'
+import { axios, API_ENDPOINTS,getAPI_HEADER } from '../endpoint'
 
 export type RawEmployeeRecord = {
   Sno?: number
@@ -223,10 +223,7 @@ export const RecentAppealsTable: React.FC<RecentAppealsTableProps> = ({
     const requestPayload = {
       Clientemail: email
     }
-    const requestHeaders = {
-      APIKEY: 'Securitas@#!1234',
-      'Content-Type': 'application/json'
-    }
+    const requestHeaders = getAPI_HEADER()
 
     if (isManual) {
       setRefreshingState(true)
@@ -489,10 +486,7 @@ export const RecentAppealsTable: React.FC<RecentAppealsTableProps> = ({
         statusApiUrl,
         { Clientemail: email },
         {
-          headers: {
-            APIKEY: 'Securitas@#!1234',
-            'Content-Type': 'application/json'
-          }
+          headers: getAPI_HEADER()
         }
       )
 
@@ -666,7 +660,7 @@ export const RecentAppealsTable: React.FC<RecentAppealsTableProps> = ({
         API_ENDPOINTS.clientDocumentUpdate,
         payload,
         {
-          headers: customHeaders
+          headers: getAPI_HEADER()
         }
       )
       setUploadSuccess(true)

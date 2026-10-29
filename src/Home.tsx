@@ -36,6 +36,7 @@ import challengeImg from "./assets/Img/Screenshot 2026-09-28 165143.png";
 import worldMapImg from "./assets/Img/World-Map.png";
 import ctaBgImg from "./assets/Img/background-image-removebg.png";
 import Footer from "./Components/Footer";
+import axios from "axios"; // ADDED
 
 const CloudLockIcon = () => (
   <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
@@ -360,39 +361,44 @@ function Home() {
       if (import.meta.env.DEV) {
         console.log("[Contact API] Submit Request:", formState);
       }
-      const response = await fetch(API_ENDPOINTS.auth.register, {
-        method: "POST",
-        headers: {
-          APIKEY: "Securitas@#!1234",
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          username: `${formState.firstName}_${formState.lastName}`.trim().toLowerCase().replace(/\s+/g, "_") + "_lead",
-          password: "LeadUserTempPassword@123",
-          UserType: "Lead",
-          EmailID: formState.email,
-          FirstName: formState.firstName,
-          LastName: formState.lastName,
-          CompanyName: formState.companyName,
-          GSTNumber: "",
-          Address: formState.message,
-          City: "",
-          State: "",
-          Country: formState.phoneNumber,
-          ZIPcode: ""
-        }),
-      });
-
-      const responseText = await response.text();
+      const postData = {
+        username: `${formState.firstName}_${formState.lastName}`.trim().toLowerCase().replace(/\s+/g, "_") + "_lead",
+        password: "LeadUserTempPassword@123",
+        UserType: "Lead",
+        EmailID: formState.email,
+        FirstName: formState.firstName,
+        LastName: formState.lastName,
+        CompanyName: formState.companyName,
+        GSTNumber: "",
+        Address: formState.message,
+        City: "",
+        State: "",
+        Country: formState.phoneNumber,
+        ZIPcode: ""
+      };
       let responseData: any;
-      try {
-        responseData = JSON.parse(responseText);
-      } catch {
-        responseData = { message: responseText };
-      }
 
-      if (!response.ok) {
-        throw new Error(responseData.message || "Something went wrong. Please try again.");
+      try {
+        const response = await axios.post(
+          API_ENDPOINTS.auth.register,
+          postData,
+          {
+            headers: {
+              APIKEY: "Securitas@#!1234",
+              "Content-Type": "application/json",
+            },
+          }
+        );
+        responseData = response.data;
+      } catch (axiosError: any) {
+        // Try to get the error body for consistent handling
+        responseData =
+          axiosError.response?.data ||
+          { message: axiosError.message || "Connection error. Please try again." };
+        throw new Error(
+          responseData.message ||
+            (typeof responseData === "string" ? responseData : "Something went wrong. Please try again.")
+        );
       }
 
       setFormSuccess("Thank you! We've received your request and will connect with you soon.");

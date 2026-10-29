@@ -1,6 +1,6 @@
 import { useState, useEffect, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { API_ENDPOINTS } from './endpoint'
+import { API_ENDPOINTS,getAPI_HEADER } from './endpoint'
 import { 
   Mail, 
   User, 
@@ -219,15 +219,13 @@ function Register({ onLogin }: RegisterProps) {
   const [orgsLoading, setOrgsLoading] = useState(false)
   const [orgsError, setOrgsError] = useState<string>('')
 
-  // Fetch organizations when in Contributor mode, or on mount if already Contributor
   useEffect(() => {
     if (accountType === 'Contributor') {
       setOrgsLoading(true)
       setOrgsError('')
       axios.get(API_ENDPOINTS.OrgmasterData, {
-        headers: {
-          APIKEY: 'Securitas@#!1234'
-        }
+        headers: 
+          getAPI_HEADER()
       })
         .then((response) => {
           if (Array.isArray(response?.data?.data)) {
@@ -422,10 +420,7 @@ function Register({ onLogin }: RegisterProps) {
       let result, data
       try {
         result = await axios.post(API_ENDPOINTS.auth.register, payload, {
-          headers: {
-            APIKEY: 'Securitas@#!1234', 
-            'Content-Type': 'application/json'
-          }
+          headers: getAPI_HEADER()
         })
         data = result.data
       } catch (error: any) {
@@ -433,10 +428,7 @@ function Register({ onLogin }: RegisterProps) {
           // Try legacy
           try {
             result = await axios.post((API_ENDPOINTS.auth as any).registerLegacy, payload, {
-              headers: {
-                APIKEY: 'Securitas@#!1234',
-                'Content-Type': 'application/json'
-              }
+              headers: getAPI_HEADER()
             })
             data = result.data
           } catch (legacyError: any) {
@@ -478,10 +470,7 @@ function Register({ onLogin }: RegisterProps) {
       let response, data
       try {
         response = await axios.post(API_ENDPOINTS.auth.verifyRegistrationOtp, payload, {
-          headers: {
-            APIKEY: 'Securitas@#!1234',
-            'Content-Type': 'application/json',
-          },
+          headers: getAPI_HEADER(),
         })
         data = response.data
         if (response.status < 200 || response.status >= 300) {
@@ -529,10 +518,7 @@ function Register({ onLogin }: RegisterProps) {
       let response, data
       try {
         response = await axios.post(API_ENDPOINTS.auth.register, payload, {
-          headers: {
-            APIKEY: 'Securitas@#!1234',
-            'Content-Type': 'application/json',
-          }
+          headers: getAPI_HEADER()
         })
         data = response.data
       } catch (error: any) {
@@ -540,10 +526,7 @@ function Register({ onLogin }: RegisterProps) {
           // Try legacy
           try {
             response = await axios.post((API_ENDPOINTS.auth as any).registerLegacy, payload, {
-              headers: {
-                APIKEY: 'Securitas@#!1234',
-                'Content-Type': 'application/json',
-              }
+              headers: getAPI_HEADER()
             })
             data = response.data
           } catch (legacyError: any) {
