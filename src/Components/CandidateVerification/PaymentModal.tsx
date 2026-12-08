@@ -1,6 +1,7 @@
 import React from 'react'
 import { CreditCard, X, User, Mail, Phone, Lock } from 'lucide-react'
 import { OrgLogo } from '../OrgLogo'
+import { useAuth } from '../../useAuth'
 
 export interface PaymentModalProps {
   isOpen: boolean
@@ -31,6 +32,12 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   mode = 'single',
   candidateCount = 1,
 }) => {
+  const { user } = useAuth()
+  const normalizedUserType = String(user?.Usertype || '').toLowerCase().replace(/[\s_-]+/g, '')
+  const isClient = ['client', 'internalclient', 'internetclient'].includes(normalizedUserType)
+  const clientEmail = String(user?.EmailID || '').trim()
+  const emailValue = isClient && clientEmail ? clientEmail : paymentSender.email
+
   if (!isOpen) return null
 
   const displayAmount = selectedOrgAmount ? selectedOrgAmount.toFixed(2) : '470.82'
@@ -128,12 +135,13 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
                 <input
                   type="email"
                   required
-                  value={paymentSender.email}
+                  value={emailValue}
+                  disabled={isClient}
                   onChange={(e) =>
                     onSenderChange({ ...paymentSender, email: e.target.value })
                   }
                   placeholder="e.g. client@example.com"
-                  className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-semibold text-slate-800 placeholder-slate-400 focus:bg-white focus:border-[#0680A6] focus:ring-2 focus:ring-[#0680A6]/10 outline-none transition-all"
+                  className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs sm:text-sm font-semibold text-slate-800 placeholder-slate-400 focus:bg-white focus:border-[#0680A6] focus:ring-2 focus:ring-[#0680A6]/10 outline-none transition-all disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
                 />
               </div>
               <p className="text-[10px] text-slate-400 mt-1 pl-1 font-medium">

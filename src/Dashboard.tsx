@@ -1,6 +1,6 @@
 import { useLocation, Link, Navigate } from 'react-router-dom'
 import { useAuth } from './useAuth'
-import { type MenuRoute, getDefaultDashboardRoute } from './auth-context'
+import { type MenuRoute, getDefaultDashboardRoute, isInternalClientRole } from './auth-context'
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import ServiceRequest from './Components/ServiceRequest'
 import ServiceRequestReview from './Components/ServiceRequestReview'
@@ -11,6 +11,7 @@ import UserMaster from './Components/Usermaster'
 import Recyclebin from './Components/Recyclebin'
 import OtherServices from './Components/OtherServices'
 import Invoice from './Components/Invoice'
+import PaymentInvoice from './Components/PaymentInvoice'
 import ClientRequest from './Components/ClientRequest'
 import RecentAppealsTable from './Components/RecentAppealsTable'
 import ConAdminUsermaster from './ContributorAdmin/ConAdminUsermaster'
@@ -34,16 +35,19 @@ import {
 } from './Components/CandidateVerificationForm'
 import { axios, API_ENDPOINTS, getAPI_HEADER } from './endpoint'
 import ConAdminAddEmployee from './ContributorAdmin/ConAdminAddEmployee'
-import ContributorServicerequest from './Components/ContributorServicerequest'
 import ContributorDashboard from './ContributorDashboard'
 import ClientDashboard from './ClientDashboard'
 import AdminDashboard from './Components/AdminDashboard'
+import ManagementDashboard from './Components/ManagementDashboard'
 import Facilitatororgmap from './Components/Facilitatororgmap'
+import MasterManage from './Components/MasterManage'
+import InternalCandidateVerification from './Components/InternalCandidateVerification'
+import Profile from './Components/Profile'
 const EXTERNAL_LINKS: Record<string, boolean> = {
   'Privacypolicy.tsx': true,
   'Termsandconditions.tsx': true
 }
-import { CheckCircle2 } from 'lucide-react'
+import { Activity, CheckCircle2 } from 'lucide-react'
 
 function MenuComponent({ item }: { item: MenuRoute | undefined }) {
   const { user } = useAuth()
@@ -61,12 +65,17 @@ function MenuComponent({ item }: { item: MenuRoute | undefined }) {
   if (item.components === 'Recyclebin.tsx') return <Recyclebin />
   if (item.components === 'OtherServices.tsx') return <OtherServices />
   if (item.components === 'Invoice.tsx') return <Invoice />
+  if (item.components === 'PaymentInvoice.tsx') return <PaymentInvoice />
   if (item.components === 'ConAdminUsermaster.tsx') return <ConAdminUsermaster />
-  if (item.components === 'ContributorServicerequest.tsx') return <ContributorServicerequest />
+  if (item.components === 'ContributorServicerequest.tsx') return <ServiceRequest />
   if (item.components === 'ContributorDashboard.tsx') return <ContributorDashboard />
   if (item.components === 'ClientDashboard.tsx') return <ClientDashboard />
   if (item.components === 'AdminDashboard.tsx') return <AdminDashboard />
+  if (item.components === 'ManagementDashboard.tsx') return <ManagementDashboard />
   if (item.components === 'Facilitatororgmap.tsx') return <Facilitatororgmap />
+  if (item.components === 'MasterManage.tsx') return <MasterManage />
+  if (item.components === 'InternalCandidateVerification.tsx') return <InternalCandidateVerification />
+  if (item.components === 'Profile.tsx') return <Profile />
 
   return null
 }
@@ -103,6 +112,7 @@ function Dashboard() {
   const menuItems = flattenMenu(menu)
 
   const userTypeNorm = (user?.Usertype || '').toLowerCase().trim().replace(/[\s_-]+/g, '')
+  const isInternalClientUser = isInternalClientRole(user?.Usertype)
   const isClientUser = userTypeNorm === 'client'
   const isContributorUser = userTypeNorm.includes('contributor')
   const isFacilitatorUser = userTypeNorm === 'fascilator' || userTypeNorm === 'facilitator'
@@ -309,6 +319,10 @@ function Dashboard() {
 
   const progressionData = getProgressionData()
 
+  if (isInternalClientUser && location.pathname === '/CandidateVerification') {
+    return <Navigate to="/InternalCandidateVerification" replace />
+  }
+
   // If user is Client and currently on the /CandidateVerification route, render the verification form
   if (user?.Usertype?.toLowerCase() === 'client' && location.pathname === '/CandidateVerification') {
     return <CandidateVerificationForm />
@@ -358,10 +372,10 @@ function Dashboard() {
                 </div>
               )}
 
-              {/* Banner Card */}
-              <div className="relative rounded-3xl overflow-hidden bg-[#031f30] text-white p-8 mb-8 shadow-sm flex flex-col items-end justify-between min-h-[220px]">
+              {/* Executive Glossy Banner Card */}
+              <div className="relative rounded-3xl overflow-hidden bg-gradient-to-br from-[#021523] via-[#063249] to-[#0b616d] text-white p-7 sm:p-8 mb-7 shadow-[0_20px_50px_-15px_rgba(3,31,48,0.45)] ring-1 ring-inset ring-white/15 flex flex-col justify-between min-h-[220px]">
                 {/* Background Video */}
-                <div className="absolute inset-0 w-full h-full z-0 overflow-hidden pointer-events-none opacity-45">
+                <div className="absolute inset-0 w-full h-full z-0 overflow-hidden pointer-events-none opacity-40">
                   <video
                     className="object-fill absolute inset-0 w-full h-full object-cover mix-blend-overlay"
                     autoPlay
@@ -371,44 +385,28 @@ function Dashboard() {
                   >
                     <source src={bgVideo} type="video/mp4" />
                   </video>
-                  <div className="absolute inset-0 bg-gradient-to-l from-[#031f30] via-[#031f30]/10 to-transparent z-10"></div>
+                  <div className="absolute inset-0 bg-gradient-to-l from-[#021523]/95 via-[#031f30]/55 to-transparent z-10"></div>
                 </div>
 
+                {/* Ambient Specular Glows */}
+                <div className="pointer-events-none absolute -left-16 -top-20 h-72 w-72 rounded-full bg-emerald-400/20 blur-3xl z-0" />
+                <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/40 to-transparent z-10" />
+
                 {/* Content */}
-                <div className="relative z-10 max-w-lg mt-auto flex flex-col items-end">
-                  <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight mb-2">
+                <div className="relative z-10 max-w-xl mt-auto ml-auto flex flex-col items-end">
+                  <span className="mb-3 inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3.5 py-1 text-[10px] font-bold uppercase tracking-[0.2em] text-emerald-100 shadow-inner backdrop-blur-md">
+                    <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]" />
+                    <Activity className="h-3.5 w-3.5 text-emerald-300" />
+                    {user?.Usertype?.toLowerCase() === 'client' ? 'Client Screening Workspace' : 'Live Verification Network'}
+                  </span>
+                  <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight mb-2 text-right">
                     {user?.Usertype?.toLowerCase() === 'client' ? 'CLIENT VERIFICATION PORTAL' : 'WORKTRAIL DASHBOARD'}
                   </h2>
-                  <p className="text-slate-300 text-xs sm:text-sm text-end leading-relaxed mb-6">
+                  <p className="text-slate-200/90 text-xs sm:text-sm text-end leading-relaxed">
                     {user?.Usertype?.toLowerCase() === 'client'
                       ? 'Submit candidate verification requests and monitor live background screening progress in real-time.'
                       : 'Candidate background verification portal. Access compliance audit parameters, telemetry signals, and physical checks.'}
                   </p>
-                  <div className="flex flex-wrap items-center justify-end gap-3">
-                    {/* {user?.Usertype?.toLowerCase() === 'client' && (
-                      <>
-                        <Link to="/ClientRequest">
-                          <button className="flex items-center gap-2 h-11 px-5 bg-white/10 hover:bg-white/20 border border-white/20 text-white font-bold text-xs tracking-wider uppercase rounded-full transition-all shadow-sm cursor-pointer select-none">
-                            CLIENT REQUESTS
-                          </button>
-                        </Link>
-                      
-                      </>
-                    )} */}
-                    {/* <Link
-                      to={
-                        isClientUser
-                          ? '/CandidateVerification'
-                          : userTypeNorm.includes('contributoradmin') || userTypeNorm === 'admincontributor'
-                          ? '/ConAdminAddEmployee'
-                          : '/AddEmployee'
-                      }
-                    >
-                      <button className="flex items-center gap-2.5 h-11 px-6 bg-gradient-to-r from-[#10B981] to-[#5850EC] hover:brightness-110 hover:shadow-[0_4px_15px_rgba(8,33,54,0.25)] active:scale-[0.98] text-white font-bold text-xs tracking-wider uppercase rounded-full transition-all shadow-md cursor-pointer select-none">
-                        {isClientUser ? 'NEW VERIFICATION REQUEST' : 'ADD CANDIDATE'}
-                      </button>
-                    </Link> */}
-                  </div>
                 </div>
               </div>
 
@@ -441,19 +439,24 @@ function Dashboard() {
               {/* Switcher Header & Charts Component - Hidden for Client and Contributor roles (Contributor User & Admin) per user request */}
               {showComplianceCharts && (
                 <>
-                  <div className="flex justify-between items-center mb-6">
+                  <div className="relative overflow-hidden rounded-3xl border border-slate-200/80 bg-white/95 p-4 sm:p-5 mb-6 shadow-[0_12px_30px_-14px_rgba(15,23,42,0.08)] flex flex-col sm:flex-row sm:justify-between sm:items-center gap-4">
+                    <div className="pointer-events-none absolute inset-x-0 top-0 h-0.5 bg-gradient-to-r from-indigo-500/40 via-teal-400/50 to-emerald-500/40" />
                     <div>
-                      <h3 className="text-lg font-extrabold text-slate-800 tracking-tight leading-none uppercase">Compliance Analytics</h3>
-                      <span className="text-[9px] text-slate-400 font-bold tracking-widest mt-1.5 block">SENTINEL TELEMETRY CHARTS</span>
+                      <h3 className="text-base sm:text-lg font-extrabold text-slate-900 tracking-tight leading-none uppercase">
+                        Compliance Analytics
+                      </h3>
+                      <span className="text-[10px] text-slate-400 font-bold tracking-widest mt-1.5 block">
+                        SENTINEL TELEMETRY CHARTS
+                      </span>
                     </div>
-                    <div className="bg-slate-100 rounded-full p-1 flex gap-1.5 text-xs font-bold text-slate-500">
+                    <div className="bg-slate-100/90 border border-slate-200/80 rounded-2xl p-1 inline-flex self-start sm:self-auto gap-1 text-xs font-bold text-slate-500 shadow-inner">
                       <button
                         type="button"
                         onClick={() => setTimeframe('daily')}
-                        className={`px-3.5 py-1.5 rounded-full uppercase cursor-pointer transition-all ${
+                        className={`px-4 py-1.5 rounded-xl uppercase cursor-pointer transition-all ${
                           timeframe === 'daily'
-                            ? 'bg-[#031f30] text-white shadow-xs'
-                            : 'hover:text-slate-800 text-slate-500'
+                            ? 'bg-gradient-to-r from-[#064e5b] to-[#0d9488] text-white shadow-sm'
+                            : 'hover:text-slate-900 text-slate-600'
                         }`}
                       >
                         Daily
@@ -461,10 +464,10 @@ function Dashboard() {
                       <button
                         type="button"
                         onClick={() => setTimeframe('weekly')}
-                        className={`px-3.5 py-1.5 rounded-full uppercase cursor-pointer transition-all ${
+                        className={`px-4 py-1.5 rounded-xl uppercase cursor-pointer transition-all ${
                           timeframe === 'weekly'
-                            ? 'bg-[#031f30] text-white shadow-xs'
-                            : 'hover:text-slate-800 text-slate-500'
+                            ? 'bg-gradient-to-r from-[#064e5b] to-[#0d9488] text-white shadow-sm'
+                            : 'hover:text-slate-900 text-slate-600'
                         }`}
                       >
                         Weekly
@@ -472,10 +475,10 @@ function Dashboard() {
                       <button
                         type="button"
                         onClick={() => setTimeframe('monthly')}
-                        className={`px-3.5 py-1.5 rounded-full uppercase cursor-pointer transition-all ${
+                        className={`px-4 py-1.5 rounded-xl uppercase cursor-pointer transition-all ${
                           timeframe === 'monthly'
-                            ? 'bg-[#031f30] text-white shadow-xs'
-                            : 'hover:text-slate-800 text-slate-500'
+                            ? 'bg-gradient-to-r from-[#064e5b] to-[#0d9488] text-white shadow-sm'
+                            : 'hover:text-slate-900 text-slate-600'
                         }`}
                       >
                         Monthly
@@ -490,7 +493,7 @@ function Dashboard() {
                     distribution={distribution}
                   />
 
-                  {/* Superadmin Exclusive: Full-Width Transaction & Revenue Telemetry Chart Under Compliance Analytics */}
+                  {/* Superadmin & Management: Full-Width Transaction & Revenue Telemetry Chart Under Compliance Analytics */}
                   {userTypeNorm === 'superadmin' && (
                     <div className="mt-8">
                       <TransactionTelemetryChart timeframe={timeframe} records={allRecords} />
@@ -500,21 +503,21 @@ function Dashboard() {
               )}
 
               {/* Recent Appeals Title & Subtitle */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 mt-8 select-none">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5 mt-8 select-none rounded-3xl border border-slate-200/80 bg-white/90 px-5 py-4 shadow-[0_10px_28px_-16px_rgba(15,23,42,0.08)]">
                 <div className="flex flex-col gap-1">
-                  <h3 className="text-lg font-extrabold text-slate-800 tracking-tight leading-none uppercase">
+                  <h3 className="text-base sm:text-lg font-extrabold text-slate-900 tracking-tight leading-none uppercase">
                     {user?.Usertype?.toLowerCase() === 'client' ? 'Candidate Verification Requests' : 'Recent Appeals'}
                   </h3>
-                  <span className="text-[9px] text-slate-400 font-bold tracking-widest mt-1.5 block">
+                  <span className="text-[10px] text-slate-400 font-bold tracking-widest mt-1 block">
                     {user?.Usertype?.toLowerCase() === 'client' ? 'LIVE VERIFICATION STATUS & CANDIDATE LOGS' : 'VERIFICATION LOGS & APPEALS ACTION'}
                   </span>
                 </div>
                 {clientInfo.clientId && (
-                  <div className="inline-flex items-center gap-2.5 px-4 py-2 bg-white rounded-2xl border border-slate-200/80 shadow-xs text-xs">
-                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-teal-700 bg-teal-50 px-2 py-0.5 rounded-md border border-teal-200/60">
+                  <div className="inline-flex items-center gap-2.5 px-4 py-2 bg-slate-50 rounded-2xl border border-slate-200/80 shadow-2xs text-xs">
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-teal-700 bg-teal-50 px-2.5 py-0.5 rounded-md border border-teal-200/70">
                       Client ID
                     </span>
-                    <span className="font-extrabold text-slate-900 ">{clientInfo.clientId}</span>
+                    <span className="font-extrabold text-slate-900">{clientInfo.clientId}</span>
                     {clientInfo.clientName && (
                       <>
                         <span className="text-slate-300">•</span>
@@ -538,9 +541,14 @@ function Dashboard() {
             <ServiceRequestReview />
           ) : location.pathname === '/ClientRequest' || location.pathname.startsWith('/ClientRequest') ? (
             <ClientRequest />
+          ) : location.pathname.toLowerCase() === '/profile' ? (
+            <Profile />
           ) : (
             (() => {
-              const activeMenuItem = menuItems.find((item) => menuPath(item.Route) === location.pathname)
+              const activeMenuItem = menuItems.find((item) => menuPath(item.Route) === location.pathname) ||
+                (location.pathname === '/PaymentInvoice'
+                  ? { Route: '/PaymentInvoice', components: 'PaymentInvoice.tsx' }
+                  : undefined)
               if (activeMenuItem && activeMenuItem.components && EXTERNAL_LINKS[activeMenuItem.components]) {
                 return null
               }
@@ -556,8 +564,12 @@ function Dashboard() {
         <div className="flex flex-col sm:flex-row justify-between items-center gap-4 text-[9px] text-slate-400 font-bold uppercase tracking-wider mt-12 border-t border-slate-100 pt-6">
           <span>WALSONS SECURED NETWORK</span>
           <div className="flex items-center gap-4">
-            <Link to="/Privacypolicy" className="hover:underline text-slate-400">PRIVACY POLICY</Link>
-            <span>|</span>
+            {!isClientUser && !isInternalClientUser && (
+              <>
+                <Link to="/Privacypolicy" className="hover:underline text-slate-400">PRIVACY POLICY</Link>
+                <span>|</span>
+              </>
+            )}
             <span>COPYRIGHT © DESIGNED & DEVELOPED BY SECURITAS BGV 2026</span>
           </div>
         </div>

@@ -37,8 +37,7 @@ import { API_ENDPOINTS, getAPI_HEADER } from '../endpoint';
 import { type VerificationRecord } from './CandidateVerificationForm';
 import {
   getLogoImageData,
-  getClientLogoData,
-  buildCandidatePdf
+  buildCandidatePdfSync
 } from './pdf-utils';
 import axios from 'axios';
 
@@ -75,6 +74,12 @@ export interface FieldVerificationState {
 }
 
 export type FieldMatchStatus = 'match' | 'mismatch' | 'missing';
+
+type CandidateDocument = {
+  fileName: string;
+  mimeType: string;
+  base64: string;
+};
 
 export const calculateFieldMatch = (clientVal: any, contributorVal: any): FieldMatchStatus => {
   const c = String(clientVal ?? '').trim().toLowerCase();
@@ -323,21 +328,7 @@ const ServiceRequestReview: React.FC<any> = (props) => {
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const { user } = useAuth();
-
-  // Restrict contributor role from accessing review
-  const roleLower = (user?.Usertype || '').toLowerCase().trim().replace(/[\s_-]+/g, '');
-  const isContributorRole =
-    roleLower === 'contributor' ||
-    roleLower === 'contributoradmin' ||
-    roleLower === 'contributoruser' ||
-    roleLower === 'admincontributor' ||
-    roleLower.includes('contributor');
-
-  useEffect(() => {
-    if (isContributorRole) {
-      navigate('/ServiceRequest', { replace: true });
-    }
-  }, [isContributorRole, navigate]);
+  const returnToPath = (location.state as any)?.returnTo || '/ServiceRequest';
 
   // Extract contributor & employeeCode from props or location state
   const contributorFromProps =
@@ -356,6 +347,16 @@ const ServiceRequestReview: React.FC<any> = (props) => {
       ((location.state as any).employeeCode ||
         (location.state as any).record?.EmployeeCode ||
         (location.state as any).record?.employeeCode)) ||
+    '';
+
+  const orderIdFromProps =
+    props.orderId ||
+    (props.record && (props.record.OrderID || props.record.orderId)) ||
+    (location.state &&
+      ((location.state as any).orderId ||
+        (location.state as any).OrderID ||
+        (location.state as any).record?.OrderID ||
+        (location.state as any).record?.orderId)) ||
     '';
 
   const initialId =
@@ -397,14 +398,17 @@ const ServiceRequestReview: React.FC<any> = (props) => {
   // UI Preview & Feedback
   const [previewDocUrl, setPreviewDocUrl] = useState<string | null>(null);
   const [previewDocTitle, setPreviewDocTitle] = useState<string>('Document Preview');
+  const [candidateDocuments, setCandidateDocuments] = useState<{
+    LOA: CandidateDocument | null;
+    SupportingDocs: CandidateDocument | null;
+  }>({ LOA: null, SupportingDocs: null });
+  const [documentsLoading, setDocumentsLoading] = useState<boolean>(false);
+  const [documentsError, setDocumentsError] = useState<string | null>(null);
   const [toast, setToast] = useState<{ text: string; type: 'success' | 'error' | 'info' } | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   // Appeal Modal & Email State
   const [isAppealModalOpen, setIsAppealModalOpen] = useState<boolean>(false);
-  const [appealRecipient, setAppealRecipient] = useState<string>('');
-  const [appealSubject, setAppealSubject] = useState<string>('');
-  const [appealBody, setAppealBody] = useState<string>('');
   const [appealSending, setAppealSending] = useState<boolean>(false);
 
   const showToast = (text: string, type: 'success' | 'error' | 'info' = 'info') => {
@@ -683,7 +687,7 @@ const ServiceRequestReview: React.FC<any> = (props) => {
     contributor: string;
     employeeCode: string;
     status: string;
-    downloadStatus: string | number;
+    downloadStatus: string | number | null;
   }) => {
     try {
       const payload = {
@@ -721,6 +725,86 @@ const ServiceRequestReview: React.FC<any> = (props) => {
       ''
     );
   }, [record, contributorData, employeeCodeFromProps, selectedRecordId]);
+
+  const resolvedDocumentOrderId = String(
+    orderIdFromProps ||
+    (record as any)?.OrderID ||
+    (record as any)?.orderId ||
+    record?.requestId ||
+    ''
+  ).trim();
+  const resolvedDocumentEmployeeCode = getResolvedEmployeeCode().trim();
+  const resolvedDocumentContributor = String(
+    contributorFromProps ||
+    (record as any)?.Contributor ||
+    (record as any)?.contributor ||
+    ''
+  ).trim();
+
+  useEffect(() => {
+    if (!resolvedDocumentOrderId || !resolvedDocumentEmployeeCode || !resolvedDocumentContributor) {
+      setCandidateDocuments({ LOA: null, SupportingDocs: null });
+      setDocumentsLoading(false);
+      setDocumentsError(null);
+      return;
+    }
+
+    let cancelled = false;
+    const fetchCandidateDocuments = async () => {
+      setDocumentsLoading(true);
+      setDocumentsError(null);
+      try {
+        const response = await axios.post(
+          API_ENDPOINTS.PDFBase64,
+          {
+            OrderID: resolvedDocumentOrderId,
+            EmployeeCode: resolvedDocumentEmployeeCode,
+            Contributor: resolvedDocumentContributor,
+          },
+          { headers: getAPI_HEADER() }
+        );
+        if (cancelled) return;
+
+        const documents = response.data?.data;
+        setCandidateDocuments({
+          LOA: documents?.LOA || null,
+          SupportingDocs: documents?.SupportingDocs || null,
+        });
+      } catch (requestError: any) {
+        if (cancelled) return;
+        console.error('Candidate document retrieval failed:', requestError);
+        setCandidateDocuments({ LOA: null, SupportingDocs: null });
+        setDocumentsError(
+          requestError?.response?.data?.message ||
+          requestError?.message ||
+          'Unable to retrieve candidate documents.'
+        );
+      } finally {
+        if (!cancelled) setDocumentsLoading(false);
+      }
+    };
+
+    void fetchCandidateDocuments();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    resolvedDocumentOrderId,
+    resolvedDocumentEmployeeCode,
+    resolvedDocumentContributor
+  ]);
+
+  const getDocumentDataUrl = (document: CandidateDocument) =>
+    `data:${document.mimeType};base64,${document.base64}`;
+
+  const downloadCandidateDocument = (candidateDocument: CandidateDocument) => {
+    const link = window.document.createElement('a');
+    link.href = getDocumentDataUrl(candidateDocument);
+    link.download = candidateDocument.fileName;
+    window.document.body.appendChild(link);
+    link.click();
+    window.document.body.removeChild(link);
+  };
 
   // Helper to call FacilitatorCommentsUpdate endpoint
   const updateFacilitatorCommentsApi = async (empCode: string, comments: string) => {
@@ -803,8 +887,14 @@ const ServiceRequestReview: React.FC<any> = (props) => {
         return;
       }
 
+      const isDiscrepancyStatus =
+        actionStatus === 'Found Discrepancy' || actionStatus === 'Found Discrepency';
       const apiStatus = actionStatus === 'Verified' ? 'Approved' : actionStatus;
-      const downloadStatus = actionStatus === 'Appeal' ? 0 : 1;
+      const downloadStatus = isDiscrepancyStatus
+        ? null
+        : actionStatus === 'Appeal'
+        ? 0
+        : 1;
       await updateFinalReport({
         contributor,
         employeeCode,
@@ -829,7 +919,7 @@ const ServiceRequestReview: React.FC<any> = (props) => {
           : `Decision "${actionStatus}" recorded, but facilitator comments could not be updated.`,
         commentsUpdated ? 'success' : 'info'
       );
-      navigate('/ServiceRequest');
+      navigate(returnToPath);
     } catch (err: any) {
       showToast(
         `Failed to submit verification decision: ${err?.response?.data?.message || err?.message || 'Network error'}`,
@@ -865,23 +955,17 @@ const ServiceRequestReview: React.FC<any> = (props) => {
     setDownloadingPdf(true);
 
     try {
-      const contributor =
-        contributorFromProps ||
-        record.verifierName ||
-        (contributorData && (contributorData.Company || contributorData.Contributor || contributorData.contributor)) ||
-        '';
       const employeeCode =
+        getResolvedEmployeeCode() ||
         (record.employeeId !== '—' && record.employeeId) ||
         (contributorData && (contributorData.EmployeeCode || contributorData.employeeId || contributorData.empCode)) ||
         '';
 
-      const [logoData, clientLogoData] = await Promise.all([
-        getLogoImageData(),
-        getClientLogoData(contributor || record.candidateName || 'Enterprise Client'),
-      ]);
+      const logoData = await getLogoImageData();
 
-      const pdfBytes = buildCandidatePdf(record, logoData, clientLogoData, {
+      const pdfBytes = buildCandidatePdfSync(record, logoData, null, {
         contributorData,
+        employeeCode,
         status: actionStatus,
         overallRemarks: overallRemarks || record.remarks || '',
         fieldChecks,
@@ -917,46 +1001,19 @@ const ServiceRequestReview: React.FC<any> = (props) => {
   };
 
   // Open Appeal Email Composer
+  const getAppealCompanyName = () =>
+    contributorFromProps ||
+    contributorData?.CompanyName ||
+    contributorData?.companyName ||
+    (record as any)?.Contributor ||
+    (record as any)?.contributor ||
+    record?.verifierName ||
+    (record as any)?.CompanyName ||
+    (record as any)?.companyName ||
+    '';
+
   const handleOpenAppealModal = () => {
     if (!record) return;
-    const contributorName = contributorFromProps || record.verifierName;
-    // Note: fallback fields for below are left for completeness though most will be absent if you only use dynamic API fields
-    const candidateName = record.candidateName ;
-    const employeeCode = record.employeeId  ;
-    const reqId = record.requestId || record.id ;
-    const reviewerName = user?.username || user?.EmailID ;
-    const reviewerEmail = user?.EmailID ;
-
-    // Find contributor contact email if available
-    const contrEmail =
-      contributorData?.Email ||
-      contributorData?.email ||
-      contributorData?.Clientemail ||
-      '';
-
-    const defaultRecipient = contrEmail && contrEmail !== 'NULL' && contrEmail !== 'null' ? contrEmail : '';
-    const subj = `[Urgent Appeal] Missing Employment Data Request - Candidate: ${candidateName} (${employeeCode})`;
-
-    const bodyText = `Dear ${contributorName} HR / Verification Department,
-
-Re: Official Employment Verification Records Request
-Candidate Name: ${candidateName}
-Employee Code / ID: ${employeeCode}
-Reference Request ID: ${reqId}
-
-During our background verification review on Worktrail, official contributor records were not found for this candidate ("Data Not Found").
-
-As the registered Contributor / Employer, we kindly request that you provide the official employment records, tenure confirmation, and clearance details for this candidate so the verification can proceed.
-
-Please reply directly to this email with the verified details or update the candidate record via the Worktrail Contributor portal.
-
-Requested by: ${reviewerName} (${reviewerEmail})
-Date: ${new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}
-Platform: Worktrail Background Verification System`;
-
-    setAppealRecipient(defaultRecipient);
-    setAppealSubject(subj);
-    setAppealBody(bodyText);
     setIsAppealModalOpen(true);
   };
 
@@ -966,18 +1023,27 @@ Platform: Worktrail Background Verification System`;
     setAppealSending(true);
 
     try {
-      const recipient = appealRecipient.trim();
-      const mailtoUrl = `mailto:${encodeURIComponent(recipient)}?subject=${encodeURIComponent(
-        appealSubject
-      )}&body=${encodeURIComponent(appealBody)}`;
+      const companyName = String(getAppealCompanyName()).trim();
+      if (!companyName) {
+        throw new Error('Contributor company name is unavailable.');
+      }
 
-      // Launch default email client
-      window.location.href = mailtoUrl;
+      const response = await axios.post(
+        API_ENDPOINTS.clientDownloadMail,
+        {
+          CompanyName: companyName,
+          CandidateName: String(record.candidateName || 'Not provided'),
+          EmployeeCode: String(record.employeeId || 'Not provided'),
+          RequestID: String(record.requestId || record.id || 'Not provided')
+        },
+        { headers: getAPI_HEADER() }
+      );
+
       setActionStatus('Appeal');
-      showToast('Email client launched. Appeal selected; click Submit Verification Decision to save the status.', 'info');
+      showToast(`${response.data?.message || 'Appeal email sent.'} Click Submit Verification Decision to save the status.`, 'success');
       setIsAppealModalOpen(false);
     } catch (err: any) {
-      showToast(`Error launching email client: ${err?.message || 'Failed to open mail client'}`, 'error');
+      showToast(err?.response?.data?.message || err?.message || 'Unable to send appeal email.', 'error');
     } finally {
       setAppealSending(false);
     }
@@ -1116,7 +1182,7 @@ Platform: Worktrail Background Verification System`;
               </button>
               <button
                 type="button"
-                onClick={() => navigate('/ServiceRequest')}
+                onClick={() => navigate(returnToPath)}
                 className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl cursor-pointer"
               >
                 Back to List
@@ -1255,6 +1321,83 @@ Platform: Worktrail Background Verification System`;
                 </div>
               </div>
             </div>
+
+            <section className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-sm">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                    <FileText className="h-4 w-4 text-[#0680A6]" />
+                    Candidate Documents
+                  </h2>
+                  <p className="mt-1 text-xs text-slate-500">
+                    LOA and supporting documents attached to this service request.
+                  </p>
+                </div>
+                {documentsLoading && (
+                  <span className="inline-flex items-center gap-2 text-xs font-semibold text-slate-500">
+                    <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                    Loading documents…
+                  </span>
+                )}
+              </div>
+
+              {documentsError && (
+                <div role="alert" className="mt-4 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                  {documentsError}
+                </div>
+              )}
+
+              {!documentsLoading && !documentsError && (
+                <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                  {([
+                    ['LOA', candidateDocuments.LOA],
+                    ['Supporting Documents', candidateDocuments.SupportingDocs],
+                  ] as const).map(([title, candidateDocument]) => (
+                    <div key={title} className="flex min-w-0 items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-3">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-100 text-[#0680A6]">
+                          <File className="h-4 w-4" />
+                        </span>
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-slate-800">{title}</p>
+                          <p className="truncate text-[11px] text-slate-500">
+                            {candidateDocument?.fileName || 'Not attached'}
+                          </p>
+                        </div>
+                      </div>
+                      {candidateDocument && (
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPreviewDocUrl(getDocumentDataUrl(candidateDocument));
+                              setPreviewDocTitle(title);
+                            }}
+                            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 transition hover:bg-slate-100"
+                          >
+                            View
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => downloadCandidateDocument(candidateDocument)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-[#0680A6] px-2.5 py-1.5 text-xs font-bold text-white transition hover:bg-[#056a8a]"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                            Download
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {!documentsLoading && !documentsError && !candidateDocuments.LOA && !candidateDocuments.SupportingDocs && (
+                <p className="mt-4 text-xs text-slate-500">
+                  No LOA or supporting documents are attached to this request.
+                </p>
+              )}
+            </section>
 
             {/* TAB 1: SIDE-BY-SIDE REVIEW VIEW */}
             {activeTab === 'sideBySide' && (
@@ -1936,61 +2079,16 @@ Platform: Worktrail Background Verification System`;
                 </div>
               </div>
 
-              {/* Recipient Email */}
-              <div className="space-y-1">
-                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
-                  Contributor Email / Recipient
-                </label>
-                <input
-                  type="email"
-                  value={appealRecipient}
-                  onChange={(e) => setAppealRecipient(e.target.value)}
-                  placeholder="e.g. hr@contributor-company.com"
-                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 placeholder-slate-400 outline-none focus:border-amber-500 focus:bg-white"
-                />
-              </div>
-
-              {/* Subject */}
-              <div className="space-y-1">
-                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
-                  Email Subject
-                </label>
-                <input
-                  type="text"
-                  value={appealSubject}
-                  onChange={(e) => setAppealSubject(e.target.value)}
-                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 placeholder-slate-400 outline-none focus:border-amber-500 focus:bg-white"
-                />
-              </div>
-
-              {/* Message Body */}
-              <div className="space-y-1">
-                <div className="flex items-center justify-between">
-                  <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
-                    Email Message Body
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => handleCopyText(appealBody, 'appeal-body')}
-                    className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-700 hover:text-amber-800 cursor-pointer"
-                  >
-                    <Copy className="w-3 h-3" />
-                    <span>{copiedId === 'appeal-body' ? 'Copied!' : 'Copy Body'}</span>
-                  </button>
-                </div>
-                <textarea
-                  rows={9}
-                  value={appealBody}
-                  onChange={(e) => setAppealBody(e.target.value)}
-                  className="w-full p-3.5 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-mono leading-relaxed text-slate-800 placeholder-slate-400 outline-none focus:border-amber-500 focus:bg-white resize-y"
-                />
+              <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 text-xs leading-relaxed text-slate-600">
+                The appeal email will be composed and sent by Worktrail to the Contributor Admin email addresses registered for{' '}
+                <span className="font-semibold text-slate-800">{getAppealCompanyName() || 'this contributor'}</span>.
               </div>
             </div>
 
             {/* Modal Footer */}
             <div className="p-4 sm:p-5 bg-slate-50 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0">
               <span className="text-[11px] text-slate-500">
-                Clicking "Send Mail to Contributor" launches your email client with pre-filled details.
+                Sending will email all registered Contributor Admins for this company.
               </span>
 
               <div className="flex items-center gap-2.5 justify-end">
@@ -2009,7 +2107,7 @@ Platform: Worktrail Background Verification System`;
                   className="inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold transition-all shadow-md cursor-pointer disabled:opacity-50"
                 >
                   <Send className="w-3.5 h-3.5" />
-                  <span>{appealSending ? 'Launching Mail...' : 'Send Mail to Contributor'}</span>
+                  <span>{appealSending ? 'Sending Email...' : 'Send Appeal Email'}</span>
                 </button>
               </div>
             </div>

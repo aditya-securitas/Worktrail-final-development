@@ -559,6 +559,44 @@ export const RecentAppealsTable: React.FC<RecentAppealsTableProps> = ({
     XLSX.writeFile(wb, `worktrail_recent_appeals_${Date.now()}.xlsx`)
   }
 
+  const blockedDocumentExtensions = new Set([
+    'doc', 'docx', 'docm', 'dot', 'dotx', 'rtf',
+    'xls', 'xlsx', 'ppt', 'pptx', 'csv', 'txt',
+    'zip', 'rar', '7z', 'exe', 'bat', 'cmd', 'msi', 'dll', 'js', 'html', 'htm',
+  ])
+  const imageExtensions = new Set([
+    'jpg', 'jpeg', 'jpe', 'jfif', 'pjpeg', 'pjp', 'png', 'apng', 'gif', 'bmp', 'webp',
+    'tif', 'tiff', 'svg', 'svgz', 'ico', 'heic', 'heif', 'avif',
+  ])
+  const clientDocumentAccept = 'image/*,.pdf,application/pdf'
+
+  const clientDocumentFileError = (file: File): string | null => {
+    const parts = file.name.trim().split('.')
+    if (parts.length > 2) {
+      return 'Double extensions are not allowed. Upload document.pdf or photo.jpg, not document.pdf.pdf.'
+    }
+    if (parts.length !== 2 || !parts[0] || !parts[1]) {
+      return 'Upload a PDF or image file with a single extension.'
+    }
+    const extension = parts[1].toLowerCase()
+    const mime = file.type.toLowerCase()
+    if (
+      blockedDocumentExtensions.has(extension) ||
+      mime.includes('wordprocessingml') ||
+      mime === 'application/msword' ||
+      mime === 'application/vnd.ms-word'
+    ) {
+      return 'DOCX and other document files cannot be uploaded. Upload a PDF or an image.'
+    }
+    const isPdf = extension === 'pdf' && (mime === '' || mime === 'application/pdf')
+    const isKnownImage = imageExtensions.has(extension) && (mime === '' || mime.startsWith('image/'))
+    const isImage = mime.startsWith('image/') && /^[a-z0-9]{2,8}$/.test(extension)
+    if (!isPdf && !isKnownImage && !isImage) {
+      return 'Only a PDF or an image file can be uploaded.'
+    }
+    return null
+  }
+
   // Upload logic
   // Get dataURL with prefix and extension for a file
   function getDataUrlWithExt(file: File): Promise<{ ext: string, dataUrl: string, mime: string }> {
@@ -597,20 +635,50 @@ export const RecentAppealsTable: React.FC<RecentAppealsTableProps> = ({
   }
 
   const handleUploadLOAChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files.length > 0) {
-      setUploadLOAFile(e.target.files[0])
+    const file = e.target.files?.[0]
+    if (!file) {
+      setUploadLOAFile(null)
+      return
     }
+    const error = clientDocumentFileError(file)
+    if (error) {
+      e.target.value = ''
+      setUploadLOAFile(null)
+      setUploadError(error)
+      return
+    }
+    setUploadError(null)
+    setUploadLOAFile(file)
   }
   const handleUploadSupportingDocsChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files.length > 0) {
-      setUploadSupportingDocsFile(e.target.files[0])
+    const file = e.target.files?.[0]
+    if (!file) {
+      setUploadSupportingDocsFile(null)
+      return
     }
+    const error = clientDocumentFileError(file)
+    if (error) {
+      e.target.value = ''
+      setUploadSupportingDocsFile(null)
+      setUploadError(error)
+      return
+    }
+    setUploadError(null)
+    setUploadSupportingDocsFile(file)
   }
 
   // Upload handler
   const handleSubmitUpload = async () => {
     if (!uploadTargetRecord || !uploadLOAFile) {
       setUploadError('Please select LOA file.')
+      return
+    }
+    const loaFileError = clientDocumentFileError(uploadLOAFile)
+    const supportingFileError = uploadSupportingDocsFile
+      ? clientDocumentFileError(uploadSupportingDocsFile)
+      : null
+    if (loaFileError || supportingFileError) {
+      setUploadError(loaFileError || supportingFileError)
       return
     }
 
@@ -633,10 +701,12 @@ export const RecentAppealsTable: React.FC<RecentAppealsTableProps> = ({
         orderId: uploadTargetRecord.orderId,
         Contributor: uploadTargetRecord.verifierName,
         LOA: loaDataUrl,
+        LOAFileName: uploadLOAFile.name,
       }
       console.log(payload)
-      if (supportingDocsDataUrl) {
+      if (supportingDocsDataUrl && uploadSupportingDocsFile) {
         payload.SupportingDocs = supportingDocsDataUrl
+        payload.SupportingDocsFileName = uploadSupportingDocsFile.name
       }
       if (!payload.EmployeeCode || !payload.orderId || !payload.Contributor || !payload.LOA) {
         setUploadError('EmployeeCode, orderId, Contributor, and LOA are required.')
@@ -646,8 +716,7 @@ export const RecentAppealsTable: React.FC<RecentAppealsTableProps> = ({
 
       // Compose headers
       const customHeaders: Record<string, string> = {
-        APIKEY: 'Securitas@#!1234',
-        'Content-Type': 'application/json',
+        ...getAPI_HEADER(),
         'x-loa-file-type': loaExt,
         'x-loa-mime': loaMime,
       }
@@ -760,13 +829,14 @@ export const RecentAppealsTable: React.FC<RecentAppealsTableProps> = ({
             <thead>
               <tr className="bg-slate-50/70 border-b border-slate-100 text-[10px] font-extrabold uppercase tracking-widest text-slate-400">
                 <th className="px-6 py-4">Order ID & Client ID</th>
+                <th className="px-6 py-4">Upload</th>
+                <th className="px-6 py-4">Status</th>
                 <th className="px-6 py-4">Candidate Profile</th>
                 <th className="px-6 py-4">Data Quality</th>
                 <th className="px-6 py-4">Target Verifier</th>
                 <th className="px-6 py-4">Tenure & Role</th>
-                <th className="px-6 py-4">Status</th>
-                <th className="px-6 py-4 text-right">Actions</th>
-                <th className="px-6 py-4 text-right">Upload</th>
+                <th className="px-6 py-4">Actions</th>
+                
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-xs sm:text-sm">
@@ -793,14 +863,30 @@ export const RecentAppealsTable: React.FC<RecentAppealsTableProps> = ({
                           </span>
                         </div>
                       </td>
-                      <td className="px-6 py-4">
-                        <div className="flex flex-col">
-                          <span className="font-bold text-slate-900">{rec.candidateName}</span>
-                          <span className="text-xs text-slate-400 ">ID: {rec.employeeId}</span>
-                          {rec.candidateEmail && (
-                            <span className="text-[11px] text-slate-400 truncate max-w-[170px]">{rec.candidateEmail}</span>
-                          )}
-                        </div>
+                      <td className="px-6 py-4 text-right">
+                        <button
+                          type="button"
+                          onClick={() => !isComplete && handleOpenUploadModal(rec)}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-50 border border-emerald-200 text-emerald-700 hover:bg-emerald-100 transition-all shadow-2xs
+                            ${isComplete
+                              ? 'cursor-not-allowed opacity-40 pointer-events-none'
+                              : 'cursor-pointer'
+                            }
+                          `}
+                          title={
+                            isComplete
+                              ? "All docs complete. No upload needed."
+                              : "Upload LOA and Supporting Docs"
+                          }
+                          disabled={isComplete}
+                          aria-disabled={isComplete}
+                          style={isComplete ? { pointerEvents: "none", opacity: 0.4 } : {}}
+                        >
+                          <UploadCloud className="w-4 h-4" />
+                          <span>
+                            {rec.LOA || rec.SupportingDocs ? "Update Docs" : "Upload Docs"}
+                          </span>
+                        </button>
                       </td>
                       <td className="px-6 py-4">
                         {analysis.missingCount === 0 ? (
@@ -826,6 +912,16 @@ export const RecentAppealsTable: React.FC<RecentAppealsTableProps> = ({
                           </div>
                         )}
                       </td>
+                      <td className="px-6 py-4">
+                        <div className="flex flex-col">
+                          <span className="font-bold text-slate-900">{rec.candidateName}</span>
+                          <span className="text-xs text-slate-400 ">ID: {rec.employeeId}</span>
+                          {rec.candidateEmail && (
+                            <span className="text-[11px] text-slate-400 truncate max-w-[170px]">{rec.candidateEmail}</span>
+                          )}
+                        </div>
+                      </td>
+                      
                       <td className="px-6 py-4">
                         <div className="flex items-center gap-2.5">
                           <OrgLogo name={rec.verifierName} className="w-7 h-7 rounded-lg shrink-0" />
@@ -877,31 +973,7 @@ export const RecentAppealsTable: React.FC<RecentAppealsTableProps> = ({
                         </div>
                       </td>
                       {/* Upload */}
-                      <td className="px-6 py-4 text-right">
-                        <button
-                          type="button"
-                          onClick={() => !isComplete && handleOpenUploadModal(rec)}
-                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-50 border border-emerald-200 text-emerald-700 hover:bg-emerald-100 transition-all shadow-2xs
-                            ${isComplete
-                              ? 'cursor-not-allowed opacity-40 pointer-events-none'
-                              : 'cursor-pointer'
-                            }
-                          `}
-                          title={
-                            isComplete
-                              ? "All docs complete. No upload needed."
-                              : "Upload LOA and Supporting Docs"
-                          }
-                          disabled={isComplete}
-                          aria-disabled={isComplete}
-                          style={isComplete ? { pointerEvents: "none", opacity: 0.4 } : {}}
-                        >
-                          <UploadCloud className="w-4 h-4" />
-                          <span>
-                            {rec.LOA || rec.SupportingDocs ? "Update Docs" : "Upload Docs"}
-                          </span>
-                        </button>
-                      </td>
+                      
                     </tr>
                   )
                 })
@@ -957,10 +1029,13 @@ export const RecentAppealsTable: React.FC<RecentAppealsTableProps> = ({
                 </label>
                 <input
                   type="file"
-                  accept=".pdf,.jpg,.png,.jpeg"
+                  accept={clientDocumentAccept}
                   onChange={handleUploadLOAChange}
                   className="block w-full border border-slate-200 rounded-lg px-3 py-2 file:mr-2 file:py-1.5 file:px-3 file:rounded-full file:bg-[#0680A6] file:text-white file:font-bold file:text-xs file:border-0"
                 />
+                <p className="text-[11px] text-slate-400 mt-1">
+                  PDF or any image, with one extension only. DOCX and names like file.pdf.pdf are not allowed.
+                </p>
                 {uploadLOAFile && (
                   <div className="text-emerald-600 text-xs mt-1">
                     LOA: {uploadLOAFile.name}
@@ -973,10 +1048,13 @@ export const RecentAppealsTable: React.FC<RecentAppealsTableProps> = ({
                 </label>
                 <input
                   type="file"
-                  accept=".pdf,.jpg,.png,.jpeg"
+                  accept={clientDocumentAccept}
                   onChange={handleUploadSupportingDocsChange}
                   className="block w-full border border-slate-200 rounded-lg px-3 py-2 file:mr-2 file:py-1.5 file:px-3 file:rounded-full file:bg-[#0680A6] file:text-white file:font-bold file:text-xs file:border-0"
                 />
+                <p className="text-[11px] text-slate-400 mt-1">
+                  PDF or any image, with one extension only. DOCX and names like file.pdf.pdf are not allowed.
+                </p>
                 {uploadSupportingDocsFile && (
                   <div className="text-emerald-600 text-xs mt-1">
                     Supporting: {uploadSupportingDocsFile.name}

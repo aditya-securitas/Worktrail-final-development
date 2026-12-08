@@ -19,6 +19,7 @@ export interface BulkCandidateUploaderProps {
   selectedOrgName: string
   selectedOrgId: number | string
   orgTotalPrice: number
+  showTaxLabel?: boolean
   dynamicFields: DynamicField[]
   contributorColName: string | null
   bulkFile: File | null
@@ -45,6 +46,7 @@ export const BulkCandidateUploader: React.FC<BulkCandidateUploaderProps> = ({
   selectedOrgName,
   selectedOrgId,
   orgTotalPrice,
+  showTaxLabel = true,
   dynamicFields,
   contributorColName,
   bulkFile,
@@ -113,7 +115,7 @@ export const BulkCandidateUploader: React.FC<BulkCandidateUploaderProps> = ({
             </div>
             <div className="text-sm font-black text-teal-800">
               ₹{orgTotalPrice.toFixed(2)}{' '}
-              <span className="text-[10px] font-normal text-slate-500">(all taxes incl.)</span>
+              {showTaxLabel && <span className="text-[10px] font-normal text-slate-500">(all taxes incl.)</span>}
             </div>
           </div>
           <button
@@ -423,7 +425,7 @@ export const BulkCandidateUploader: React.FC<BulkCandidateUploaderProps> = ({
                   </span>
                 </div>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  ₹{orgTotalPrice.toFixed(2)} per candidate (18% GST incl.) across {bulkRows.length} records.
+                  ₹{orgTotalPrice.toFixed(2)} per candidate{showTaxLabel ? ' (18% GST incl.)' : ''} across {bulkRows.length} records.
                 </p>
               </div>
             </div>

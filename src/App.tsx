@@ -79,7 +79,7 @@
               <span className="w-2.5 h-2.5 rounded-full bg-[#88ffbb] animate-pulse shadow-[0_0_10px_#88ffbb]"></span>
               Node Secured
             </span>
-            <span className="text-[10px] text-slate-400">Copyright © Walsons Worktrail 2026</span>
+            <span className="text-[10px] text-slate-400">Copyright © Securitas Worktrail 2026</span>
           </div>
         </div>
 

@@ -4,7 +4,9 @@ import { useAuth } from './useAuth'
 import {
   isRouteAllowedForUser,
   getDefaultDashboardRoute,
-  normalizeUserRole
+  normalizeUserRole,
+  normalizePath,
+  isInternalClientRole
 } from './auth-context'
 import { ShieldX, ArrowLeft, LogOut, Home } from 'lucide-react'
 
@@ -24,13 +26,22 @@ export function ProtectedRoute({ children, allowedRoles }: ProtectedRouteProps) 
 
   const userRole = user?.Usertype || 'Client'
   const normUserRole = normalizeUserRole(userRole)
-  const isSuperadmin = normUserRole.includes('superadmin')
+  const isSuperadmin = normUserRole === 'superadmin'
+  const isInternalClient = isInternalClientRole(userRole)
+  const currentPath = normalizePath(location.pathname)
+
+  if (isInternalClient && currentPath === '/CandidateVerification') {
+    return <Navigate to="/InternalCandidateVerification" replace />
+  }
+  if (normUserRole === 'client' && currentPath === '/InternalCandidateVerification') {
+    return <Navigate to="/CandidateVerification" replace />
+  }
 
   // 2. Explicit allowedRoles check if specified
   if (allowedRoles && allowedRoles.length > 0 && !isSuperadmin) {
     const isExplicitlyAllowed = allowedRoles.some((role) => {
       const normRole = normalizeUserRole(role)
-      return normUserRole === normRole || normUserRole.includes(normRole)
+      return normUserRole === normRole
     })
 
     if (!isExplicitlyAllowed) {

@@ -47,10 +47,15 @@ function Navbar({ sidebarState, onToggleSidebar }: NavbarProps) {
         <div className="flex items-center gap-2">
           <div className="flex items-center gap-2 text-xs sm:text-sm font-medium text-slate-600">
             <span>Welcome,</span>
-            <span className="font-bold text-slate-900 bg-slate-100 px-3 py-1 rounded-full border border-slate-200/60 flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => navigate('/Profile')}
+              title="Open Profile"
+              className="font-bold text-slate-900 bg-slate-100 hover:bg-slate-200/80 px-3 py-1 rounded-full border border-slate-200/60 flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
               <UserIcon className="w-3.5 h-3.5 text-[#0680A6]" />
               {displayName}
-            </span>
+            </button>
           </div>
           {companyName && (
             <span className="text-xs font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200/60 hidden sm:inline-flex">

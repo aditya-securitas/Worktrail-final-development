@@ -1,14 +1,16 @@
 import { useState, useEffect, useRef, useCallback, type ReactNode } from 'react'
 import axios from 'axios'
-import { API_ENDPOINTS } from './endpoint'
+import { API_ENDPOINTS, getAPI_HEADER } from './endpoint'
 import {
   AuthContext,
   SUPERADMIN_MENU,
+  MANAGEMENT_MENU,
   ADMIN_MENU,
   FASCILATOR_MENU,
   CONTRIBUTORUSER_MENU,
   CONTRIBUTORADMIN_MENU,
   CLIENT_MENU,
+  INTERNAL_CLIENT_MENU,
   SESSION_TIMEOUT_MS,
   SESSION_WARNING_MS,
   USER_STORAGE_KEY,
@@ -16,6 +18,7 @@ import {
   LAST_ACTIVITY_KEY,
   SESSION_EXPIRED_KEY,
   parseJwtPayload,
+  isInternalClientRole,
   type AuthUser,
   type LoginResult
 } from './auth-context'
@@ -24,6 +27,7 @@ import {
 // Helper to map user types to their corresponding menus
 const MENU_MAP: Record<string, any> = {
   superadmin: SUPERADMIN_MENU,
+  management: MANAGEMENT_MENU,
   admin: ADMIN_MENU,
   fascilator: FASCILATOR_MENU,
   contributor: CONTRIBUTORUSER_MENU,
@@ -32,7 +36,9 @@ const MENU_MAP: Record<string, any> = {
   contributoradmin: CONTRIBUTORADMIN_MENU,
   admin_contributor: CONTRIBUTORADMIN_MENU,
   'contributor admin': CONTRIBUTORADMIN_MENU,
-  client: CLIENT_MENU
+  client: CLIENT_MENU,
+  internalclient: INTERNAL_CLIENT_MENU,
+  internetclient: INTERNAL_CLIENT_MENU
 }
 
 type LoginResponse = {
@@ -44,11 +50,13 @@ type LoginResponse = {
 
 function getMenuForUserType(usertype: string) {
   const ut = (usertype || '').toLowerCase().trim().replace(/[\s_-]+/g, '')
-  if (ut.includes('superadmin')) return SUPERADMIN_MENU
+  if (ut === 'superadmin') return SUPERADMIN_MENU
+  if (ut === 'management') return MANAGEMENT_MENU
   if (ut === 'admin') return ADMIN_MENU
   if (ut.includes('contributoradmin') || ut.includes('admincontributor')) return CONTRIBUTORADMIN_MENU
   if (ut.includes('contributoruser')) return CONTRIBUTORUSER_MENU
   if (ut.includes('fascilator')) return FASCILATOR_MENU
+  if (isInternalClientRole(ut)) return INTERNAL_CLIENT_MENU
   if (ut.includes('client') || ut.includes('customer')) return CLIENT_MENU
   return []
 }
@@ -95,9 +103,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     return localStorage.getItem(TOKEN_STORAGE_KEY)
   })
-  
+
   const rawUserType = user?.Usertype || (user as any)?.UserType || (user as any)?.role || (user as any)?.usertype || ''
-  
+
   const [menu, setMenu] = useState(() => {
     return getMenuForUserType(rawUserType)
   })
@@ -131,7 +139,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     lastRecordedRef.current = now
     try {
       localStorage.setItem(LAST_ACTIVITY_KEY, String(now))
-    } catch {}
+    } catch { }
     setIsExpiringSoon(false)
     setRemainingSeconds(Math.ceil(SESSION_TIMEOUT_MS / 1000))
   }, [])
@@ -141,17 +149,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const extendSession = useCallback(async () => {
     resetInactivityTimer()
-    const currentToken = token || localStorage.getItem(TOKEN_STORAGE_KEY)
+    const currentToken = localStorage.getItem(TOKEN_STORAGE_KEY) || token
     if (!currentToken || tokenRefreshInFlight.current) return
 
     tokenRefreshInFlight.current = true
     try {
       const res = await fetch(API_ENDPOINTS.auth.refresh, {
         method: 'POST',
-        headers: {
-          APIKEY: 'Securitas@#!1234',
-          Authorization: `Bearer ${currentToken}`
-        }
+        headers: getAPI_HEADER(),
       })
       if (res.ok) {
         const data = await res.json()
@@ -177,7 +182,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       resetInactivityTimer()
 
       // Sliding session keepalive: check if token has less than 5 minutes remaining
-      const currentToken = token || localStorage.getItem(TOKEN_STORAGE_KEY)
+      const currentToken = localStorage.getItem(TOKEN_STORAGE_KEY) || token
       if (currentToken && now - lastRefreshCallRef.current > 45 * 1000) {
         const payload = parseJwtPayload(currentToken)
         if (payload?.exp) {
@@ -199,10 +204,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (import.meta.env.DEV) {
         console.warn('[Login API] Ignoring duplicate login call while in-flight')
       }
-  
+
       throw new Error('Login already in progress. Please wait a moment.')
     }
-  
+
     loginInFlight.current = true
     setIsLoading(true)
     setError('')
@@ -228,7 +233,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           API_ENDPOINTS.auth.login,
           loginPayload,
           {
-            headers: { APIKEY: 'Securitas@#!1234', 'Content-Type': 'application/json' },
+            headers: getAPI_HEADER(),
             validateStatus: () => true // Always resolve, we'll check status
           }
         )
@@ -265,7 +270,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if ((responseData as any)?.user) {
           try {
             localStorage.setItem('worktrail_temp_user', JSON.stringify((responseData as any).user))
-          } catch {}
+          } catch { }
         }
         return {
           otpRequired: true,
@@ -296,7 +301,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               altEndpoint,
               loginPayload,
               {
-                headers: { APIKEY: 'Securitas@#!1234', 'Content-Type': 'application/json' },
+                headers: getAPI_HEADER(),
                 validateStatus: () => true
               }
             )
@@ -409,7 +414,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               endpoint,
               otpPayload,
               {
-                headers: { APIKEY: 'Securitas@#!1234', 'Content-Type': 'application/json' },
+                headers: getAPI_HEADER(),
                 validateStatus: () => true
               }
             )
@@ -425,7 +430,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             }
             res = { status: err.response?.status ?? 0 }
           }
-          
+
           // Skip if endpoint does not exist (Express HTML "Cannot POST ...")
           if (res.status === 404 || text.includes('Cannot POST') || text.includes('<!DOCTYPE html>')) {
             continue
@@ -434,8 +439,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (import.meta.env.DEV) {
             console.log('[Verify Login OTP API] Response from', endpoint, ':', json)
           }
-          console.log(json.token)
-
           const parsed = getLoginResponse(json, cleanIdentifier)
 
           if (parsed.loginStatus === true && parsed.token) {
@@ -443,10 +446,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               try {
                 const temp = JSON.parse(localStorage.getItem('worktrail_temp_user') || '{}')
                 parsed.user = normalizeAuthUser(temp, json, cleanIdentifier) || undefined
-              } catch {}
+              } catch { }
             }
             if (parsed.user) {
-              const finalEmail = (json as any)?.EmailID || (json as any)?.email ||  cleanIdentifier
+              const finalEmail = (json as any)?.EmailID || (json as any)?.email || cleanIdentifier
               if (finalEmail) {
                 localStorage.setItem('worktrail_client_email', finalEmail)
               }
@@ -509,11 +512,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (currentToken) {
       fetch(API_ENDPOINTS.auth.logout, {
         method: 'POST',
-        headers: {
-          APIKEY: 'Securitas@#!1234',
-          Authorization: `Bearer ${currentToken}`
-        }
-      }).catch(() => {})
+        headers: getAPI_HEADER(),
+      }).catch(() => { })
     }
 
     // 2. Clear state
@@ -543,8 +543,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           window.location.href = '/login'
         }
       }
-    } catch {}
+    } catch { }
   }, [token])
+
+  const updateUser = useCallback((partial: Partial<AuthUser>) => {
+    setUser((prev) => {
+      if (!prev) return prev
+      const next = { ...prev, ...partial }
+      try {
+        localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(next))
+      } catch { }
+      return next
+    })
+  }, [])
 
   // Active Session and Inactivity Tracking Effect (10-minute timeout with sliding keepalive)
   useEffect(() => {
@@ -623,7 +634,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
         // Sliding session keepalive: while user is active, if token has < 4 minutes left, silently refresh
         const now = Date.now()
-        const currentToken = token || localStorage.getItem(TOKEN_STORAGE_KEY)
+        const currentToken = localStorage.getItem(TOKEN_STORAGE_KEY) || token
         if (currentToken && now - lastRefreshCallRef.current > 45 * 1000) {
           const payload = parseJwtPayload(currentToken)
           if (payload?.exp) {
@@ -663,7 +674,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         extendSession,
         login,
         verifyOtp,
-        logout
+        logout,
+        updateUser
       }}
     >
       {children}

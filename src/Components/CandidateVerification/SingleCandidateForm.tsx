@@ -19,15 +19,16 @@ import {
   Info,
 } from 'lucide-react'
 import { OrgLogo } from '../OrgLogo'
-import type { DynamicField } from './dynamicFields'
-import { getVisibleDynamicFields } from './dynamicFields'
+import type { DynamicField, DynamicInputKind } from './dynamicFields'
+import { getVisibleDynamicFields, restrictDynamicFieldValue } from './dynamicFields'
 
 export interface SingleCandidateFormProps {
   selectedOrgName: string
   selectedOrgId: number | string
   orgTotalPrice: number
   orgBasePrice: number
-  orgGstAmount: number
+  orgGstAmount?: number
+  showTaxBreakdown?: boolean
   dynamicFields: DynamicField[]
   contributorColName: string | null
   singleForm: { [k: string]: string }
@@ -53,7 +54,8 @@ export const SingleCandidateForm: React.FC<SingleCandidateFormProps> = ({
   selectedOrgId,
   orgTotalPrice,
   orgBasePrice,
-  orgGstAmount,
+  orgGstAmount = 0,
+  showTaxBreakdown = true,
   dynamicFields,
   contributorColName,
   singleForm,
@@ -139,6 +141,16 @@ export const SingleCandidateForm: React.FC<SingleCandidateFormProps> = ({
       (lower.includes('employee') && (lower.includes('code') || lower.includes('id')))
     const isRemarks = lower.includes('remark') || lower.includes('comment')
     const fieldType = isDate ? 'date' : isEmail ? 'email' : isPhone ? 'tel' : isAmount ? 'number' : 'text'
+    const inputKind: DynamicInputKind = isDate
+      ? 'date'
+      : isEmail
+        ? 'email'
+        : isPhone
+          ? 'phone'
+          : isAmount
+            ? 'amount'
+            : 'text'
+    const applyFieldValue = (raw: string) => onFieldChange(col, restrictDynamicFieldValue(raw, inputKind))
 
     return (
       <div key={col} className="animate-fade-in-up">
@@ -183,7 +195,7 @@ export const SingleCandidateForm: React.FC<SingleCandidateFormProps> = ({
                 validationErrors[col] ? 'border-rose-400' : 'border-slate-200/90'
               }`}
               value={singleForm[col] ?? ''}
-              onChange={(e) => onFieldChange(col, e.target.value)}
+              onChange={(e) => applyFieldValue(e.target.value)}
               placeholder={`Enter ${labelFormatted.toLowerCase()} `}
               autoComplete="off"
               required
@@ -196,13 +208,7 @@ export const SingleCandidateForm: React.FC<SingleCandidateFormProps> = ({
                 validationErrors[col] ? 'border-rose-400' : 'border-slate-200/90'
               }`}
               value={singleForm[col] ?? ''}
-              onChange={(e) => {
-                let val = e.target.value
-                if (isPhone) {
-                  val = val.replace(/\D/g, '').slice(0, 10)
-                }
-                onFieldChange(col, val)
-              }}
+              onChange={(e) => applyFieldValue(e.target.value)}
               required
               type={isPhone ? 'tel' : fieldType}
               maxLength={isPhone ? 10 : undefined}
@@ -258,7 +264,7 @@ export const SingleCandidateForm: React.FC<SingleCandidateFormProps> = ({
               Verification Charge
             </div>
             <div className="text-sm font-black text-emerald-600">
-              ₹{effectivePayAmount} <span className="text-[10px] font-normal text-slate-500">(18% GST incl.)</span>
+              ₹{effectivePayAmount} {showTaxBreakdown && <span className="text-[10px] font-normal text-slate-500">(18% GST incl.)</span>}
             </div>
           </div>
           <button
@@ -384,18 +390,22 @@ export const SingleCandidateForm: React.FC<SingleCandidateFormProps> = ({
 
           {/* Breakdown Itemized Table */}
           <div className="bg-white/90 rounded-2xl p-4 border border-teal-100 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-700 font-semibold shadow-2xs">
+            {showTaxBreakdown && (
+              <>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-slate-500">Platform Verification Fee:</span>
+                  <strong className="text-slate-900">₹{basePayAmount}</strong>
+                </div>
+                <span className="text-slate-300">•</span>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-slate-500">Integrated GST (18%):</span>
+                  <strong className="text-slate-900">₹{gstPayAmount}</strong>
+                </div>
+                <span className="text-slate-300">•</span>
+              </>
+            )}
             <div className="flex items-center gap-1.5">
-              <span className="text-slate-500">Platform Verification Fee:</span>
-              <strong className="text-slate-900">₹{basePayAmount}</strong>
-            </div>
-            <span className="text-slate-300">•</span>
-            <div className="flex items-center gap-1.5">
-              <span className="text-slate-500">Integrated GST (18%):</span>
-              <strong className="text-slate-900">₹{gstPayAmount}</strong>
-            </div>
-            <span className="text-slate-300">•</span>
-            <div className="flex items-center gap-1.5">
-              <span className="text-emerald-700 font-black">Net Total Due:</span>
+              <span className="text-emerald-700 font-black">{showTaxBreakdown ? 'Net Total Due:' : 'Amount Due:'}</span>
               <strong className="text-emerald-700 font-black text-sm">₹{effectivePayAmount}</strong>
             </div>
           </div>

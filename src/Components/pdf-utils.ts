@@ -408,6 +408,96 @@ export function buildPdf(
   return result
 }
 
+export function cleanDateValue(val: any, fallback = 'N/A'): string {
+  if (val === undefined || val === null) return fallback
+  let s = String(val).trim()
+  if (!s || s === '—' || s === '-' || s === 'undefined' || s === 'null' || s === 'N/A') {
+    return fallback
+  }
+  // Strip ISO timestamp '2023-01-15T00:00:00...' or '2023-01-15 00:00:00'
+  if (s.includes('T')) {
+    s = s.split('T')[0]
+  } else if (/^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}/.test(s)) {
+    s = s.split(' ')[0]
+  } else if (/^\d{2}\/\d{2}\/\d{4}\s+\d{2}:\d{2}/.test(s)) {
+    s = s.split(' ')[0]
+  }
+  return s.trim() || fallback
+}
+
+export function renderPdfTableCell(
+  text: string,
+  colX: number,
+  rowY: number,
+  maxSingleLineChars = 26
+): string {
+  const str = String(text ?? '').trim()
+  if (!str || str === '—') {
+    return `BT /F2 8.5 Tf 0.50 0.55 0.65 rg ${colX} ${rowY + 3} Td (—) Tj ET\n`
+  }
+
+  // 1. Check for tenure / date range with " to "
+  const toMatch = str.match(/^(.*?)\s+to\s+(.*)$/i)
+  if (toMatch) {
+    const startPart = toMatch[1].trim()
+    const endPart = toMatch[2].trim()
+
+    // If it fits comfortably on a single line (<= 25 chars)
+    if (str.length <= 25) {
+      return `BT /F2 8.5 Tf 0.2 0.25 0.35 rg ${colX} ${rowY + 3} Td (${escapePdfText(str)}) Tj ET\n`
+    }
+
+    // Otherwise, render cleanly across 2 lines without truncating
+    const line1 = `${startPart} to`
+    const line2 = endPart
+    return (
+      `BT /F2 7.5 Tf 0.2 0.25 0.35 rg ${colX} ${rowY + 7.5} Td (${escapePdfText(line1)}) Tj ET\n` +
+      `BT /F2 7.5 Tf 0.2 0.25 0.35 rg ${colX} ${rowY - 1.5} Td (${escapePdfText(line2)}) Tj ET\n`
+    )
+  }
+
+  // 2. Check for dash range (e.g. '01/01/2020 - 31/12/2023')
+  const dashMatch = str.match(/^(.*?)\s+-\s+(.*)$/)
+  if (dashMatch && str.length > 22) {
+    const line1 = `${dashMatch[1].trim()} -`
+    const line2 = dashMatch[2].trim()
+    return (
+      `BT /F2 7.5 Tf 0.2 0.25 0.35 rg ${colX} ${rowY + 7.5} Td (${escapePdfText(line1)}) Tj ET\n` +
+      `BT /F2 7.5 Tf 0.2 0.25 0.35 rg ${colX} ${rowY - 1.5} Td (${escapePdfText(line2)}) Tj ET\n`
+    )
+  }
+
+  // 3. Short to standard text: fits on one line at 8.5pt
+  if (str.length <= maxSingleLineChars) {
+    return `BT /F2 8.5 Tf 0.2 0.25 0.35 rg ${colX} ${rowY + 3} Td (${escapePdfText(str)}) Tj ET\n`
+  }
+
+  // 4. Medium-long text (27 - 33 chars): use 7.5pt single line
+  if (str.length <= 33) {
+    return `BT /F2 7.5 Tf 0.2 0.25 0.35 rg ${colX} ${rowY + 3} Td (${escapePdfText(str)}) Tj ET\n`
+  }
+
+  // 5. Long text (> 33 chars): wrap into two lines cleanly
+  let splitIdx = str.lastIndexOf(' ', 26)
+  if (splitIdx < 12) {
+    splitIdx = str.indexOf(' ', 20)
+  }
+  if (splitIdx === -1 || splitIdx > 32) {
+    splitIdx = 26
+  }
+
+  const l1 = str.slice(0, splitIdx).trim()
+  let l2 = str.slice(splitIdx).trim()
+  if (l2.length > 30) {
+    l2 = l2.slice(0, 28) + '...'
+  }
+
+  return (
+    `BT /F2 7.5 Tf 0.2 0.25 0.35 rg ${colX} ${rowY + 7.5} Td (${escapePdfText(l1)}) Tj ET\n` +
+    `BT /F2 7.5 Tf 0.2 0.25 0.35 rg ${colX} ${rowY - 1.5} Td (${escapePdfText(l2)}) Tj ET\n`
+  )
+}
+
 function cleanValue(val: any, fallback = 'N/A'): string {
   if (val === undefined || val === null) return fallback
   const str = String(val).trim()
@@ -643,20 +733,47 @@ function generateCandidatePdfInternal(
       ? rec.department!
       : cleanValue(contr.Department || contr.department || raw.Department || raw.department, 'Not Specified')
 
-  const dojRaw =
+  // DOJ resolution
+  const candDojRaw = cleanDateValue(rec.dateOfJoining || raw.DateOfJoining || raw.dateOfJoining || raw.DOJ, '')
+  const contrDojRaw = cleanDateValue(contr.DateOfJoining || contr.dateOfJoining || contr.DOJ, '')
+  const dojRaw = candDojRaw || contrDojRaw || 'Not Specified'
+  const candDolRaw = cleanDateValue(rec.dateOfLeaving || raw.DateOfLeaving || raw.dateOfLeaving || raw.DOL, '')
+  const contrDolRaw = cleanDateValue(contr.DateOfLeaving || contr.dateOfLeaving || contr.DOL, '')
+
+  const isCurrentlyEmployed =
+    rec.isCurrentlyEmployed ??
+    (contr.IsCurrentlyEmployed ||
+      !candDolRaw ||
+      candDolRaw.toLowerCase() === 'present' ||
+      !contrDolRaw ||
+      contrDolRaw.toLowerCase() === 'present')
+
+  const isContrEmployed =
+    contr.IsCurrentlyEmployed ??
+    (!contrDolRaw || contrDolRaw.toLowerCase() === 'present')
+
+  const dolRaw = isCurrentlyEmployed ? 'Present' : (candDolRaw || contrDolRaw || 'N/A')
+  const rawDol = dolRaw
+  const employedStatus = isCurrentlyEmployed ? 'Currently Employed' : 'Relieved / Ex-Employee'
+  /*
+  const employedStatus = isCurrentlyEmployed ? 'Currently Employed' : 'Relieved / Ex-Employee'
+  //
+  const _temp1 =
     cleanValue(rec.dateOfJoining) !== 'N/A'
       ? rec.dateOfJoining
       : cleanValue(contr.DateOfJoining ? String(contr.DateOfJoining).split('T')[0] : raw.DateOfJoining || raw.dateOfJoining || raw.DOJ, 'Not Specified')
 
-  const rawDol =
+  const _temp2 =
     cleanValue(rec.dateOfLeaving) !== 'N/A'
       ? rec.dateOfLeaving
       : cleanValue(contr.DateOfLeaving ? String(contr.DateOfLeaving).split('T')[0] : raw.DateOfLeaving || raw.dateOfLeaving || raw.DOL, '')
 
-  const isCurrentlyEmployed = rec.isCurrentlyEmployed ?? (contr.IsCurrentlyEmployed || !rawDol || rawDol === 'N/A' || String(rawDol).toLowerCase() === 'present')
-  const dolRaw = isCurrentlyEmployed ? 'Present / Active' : (rawDol || 'N/A')
+  const _ignoreOldIsEmployed = 0 && rec.isCurrentlyEmployed
+  const _ignoreOldDolRaw = 0
+  //
   const employedStatus = isCurrentlyEmployed ? 'Currently Employed' : 'Relieved / Ex-Employee'
 
+  */
   const contactRaw =
     cleanValue(rec.contactNumber) !== 'N/A'
       ? rec.contactNumber
@@ -711,7 +828,7 @@ function generateCandidatePdfInternal(
 
   const submittedAtRaw =
     cleanValue(rec.submittedAt) !== 'N/A'
-      ? rec.submittedAt
+      ? cleanDateValue(rec.submittedAt)
       : cleanValue(raw.CreatedAt ? String(raw.CreatedAt).split('T')[0] : null, new Date().toISOString().split('T')[0])
 
   // 3. Status determination with strict 3-way color scheme:
@@ -832,9 +949,9 @@ function generateCandidatePdfInternal(
   s += '0.93 0.95 0.98 rg 40 624 515 22 re f\n'
   s += '0.8 0.84 0.9 RG 0.5 w 40 624 515 22 re S\n'
   s += 'BT /F1 8.5 Tf 0.2 0.25 0.35 rg 48 630 Td (Parameter) Tj ET\n'
-  s += 'BT /F1 8.5 Tf 0.2 0.25 0.35 rg 165 630 Td (Information Provided) Tj ET\n'
-  s += 'BT /F1 8.5 Tf 0.2 0.25 0.35 rg 305 630 Td (Information Verified) Tj ET\n'
-  s += 'BT /F1 8.5 Tf 0.2 0.25 0.35 rg 448 630 Td (Audit Result) Tj ET\n'
+  s += 'BT /F1 8.5 Tf 0.2 0.25 0.35 rg 155 630 Td (Information Provided) Tj ET\n'
+  s += 'BT /F1 8.5 Tf 0.2 0.25 0.35 rg 300 630 Td (Information Verified) Tj ET\n'
+  s += 'BT /F1 8.5 Tf 0.2 0.25 0.35 rg 445 630 Td (Audit Result) Tj ET\n'
 
   // Resolve Table Rows Dynamically
   interface RowItem {
@@ -850,8 +967,10 @@ function generateCandidatePdfInternal(
   if (options?.comparisonFields && options.comparisonFields.length > 0) {
     tableRows = options.comparisonFields.slice(0, 8).map((f) => {
       const fieldCheck = options.fieldChecks ? options.fieldChecks[f.id] : undefined
-      const cStr = String(f.clientVal ?? '').trim()
-      const rStr = String(f.contributorVal ?? '').trim()
+      const isDateField = /date|doj|dol|tenure|period/i.test(f.id || '') || /date|doj|dol|tenure|period/i.test(f.label || '')
+      const cStr = isDateField ? cleanDateValue(f.clientVal, String(f.clientVal ?? '').trim()) : String(f.clientVal ?? '').trim()
+
+      const rStr = isDateField ? cleanDateValue(f.contributorVal, String(f.contributorVal ?? '').trim()) : String(f.contributorVal ?? '').trim()
 
       let resultType: 'match' | 'mismatch' | 'missing' | 'unverified' = 'match'
       let resultText = 'Verified Match'
@@ -887,6 +1006,16 @@ function generateCandidatePdfInternal(
     })
   } else {
     // Dynamic fallback built directly from rec and contr
+    const clientTenure = dojRaw && dojRaw !== 'Not Specified' ? `${dojRaw} to ${dolRaw}` : 'Not Specified'
+    const contrTenure = contrDojRaw
+      ? `${contrDojRaw} to ${isContrEmployed ? 'Present' : (contrDolRaw || dolRaw)}`
+      : (clientTenure !== 'Not Specified' ? clientTenure : 'Not Recorded')
+    const isTenureMatch = Boolean(
+      dojRaw &&
+      dojRaw !== 'Not Specified' &&
+      (!contrDojRaw || dojRaw === contrDojRaw) &&
+      (!contrDolRaw || dolRaw === contrDolRaw || (isCurrentlyEmployed && contrDolRaw.toLowerCase() === 'present'))
+    )
     const defaultRows = [
       {
         param: 'Full Name',
@@ -920,9 +1049,9 @@ function generateCandidatePdfInternal(
       },
       {
         param: 'Tenure Period',
-        client: `${dojRaw} to ${dolRaw}`,
-        contributor: `${dojRaw} to ${dolRaw}`,
-        match: Boolean(dojRaw && dojRaw !== 'Not Specified')
+        client: clientTenure,
+        contributor: contrTenure,
+        match: isTenureMatch
       },
       {
         param: 'Contact / Email',
@@ -972,31 +1101,31 @@ function generateCandidatePdfInternal(
     s += `0.9 0.92 0.95 RG 0.5 w 40 ${rowY - 5} 515 0.5 re S\n`
 
     // Col 1: Parameter
-    const paramText = r.param.length > 20 ? r.param.slice(0, 19) + '...' : r.param
+    const paramText = r.param.length > 22 ? r.param.slice(0, 21) + '...' : r.param
     s += `BT /F1 8.5 Tf 0.15 0.2 0.28 rg 48 ${rowY + 3} Td (${escapePdfText(paramText)}) Tj ET\n`
 
     // Col 2: Information Provided
-    const clientText = r.client.length > 24 ? r.client.slice(0, 22) + '...' : r.client
-    s += `BT /F2 8.5 Tf 0.2 0.25 0.35 rg 165 ${rowY + 3} Td (${escapePdfText(clientText)}) Tj ET\n`
+    s += renderPdfTableCell(r.client, 155, rowY)
+
 
     // Col 3: Information Verified
-    const contrText = r.contributor.length > 24 ? r.contributor.slice(0, 22) + '...' : r.contributor
-    s += `BT /F2 8.5 Tf 0.2 0.25 0.35 rg 305 ${rowY + 3} Td (${escapePdfText(contrText)}) Tj ET\n`
+    s += renderPdfTableCell(r.contributor, 300, rowY)
+
 
     // Col 4: Audit Result with Status Color
     if (r.resultType === 'match') {
       // Green text
-      s += `BT /F1 8.5 Tf 0.04 0.60 0.38 rg 448 ${rowY + 3} Td (${escapePdfText(r.result)}) Tj ET\n`
+      s += `BT /F1 8.5 Tf 0.04 0.60 0.38 rg 445 ${rowY + 3} Td (${escapePdfText(r.result)}) Tj ET\n`
     } else if (r.resultType === 'mismatch') {
       // Orange / Red text
       if (statusType === 'rejected') {
-        s += `BT /F1 8.5 Tf 0.85 0.12 0.22 rg 448 ${rowY + 3} Td (${escapePdfText(r.result)}) Tj ET\n`
+        s += `BT /F1 8.5 Tf 0.85 0.12 0.22 rg 445 ${rowY + 3} Td (${escapePdfText(r.result)}) Tj ET\n`
       } else {
-        s += `BT /F1 8.5 Tf 0.88 0.38 0.04 rg 448 ${rowY + 3} Td (${escapePdfText(r.result)}) Tj ET\n`
+        s += `BT /F1 8.5 Tf 0.88 0.38 0.04 rg 445 ${rowY + 3} Td (${escapePdfText(r.result)}) Tj ET\n`
       }
     } else {
       // Slate text
-      s += `BT /F2 8.5 Tf 0.50 0.55 0.65 rg 448 ${rowY + 3} Td (${escapePdfText(r.result)}) Tj ET\n`
+      s += `BT /F2 8.5 Tf 0.50 0.55 0.65 rg 445 ${rowY + 3} Td (${escapePdfText(r.result)}) Tj ET\n`
     }
 
     rowY -= rowH

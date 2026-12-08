@@ -9,6 +9,21 @@ import {
   Maximize2,
   Columns,
 } from 'lucide-react'
+import {
+  Area,
+  AreaChart,
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  Legend,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts'
 
 export interface ProgressionPoint {
   day?: string
@@ -31,6 +46,69 @@ interface DashboardChartsProps {
   distribution?: ComplianceDistribution
 }
 
+type TooltipEntry = {
+  name?: string
+  value?: number | string
+  color?: string
+  dataKey?: string
+  payload?: Record<string, any>
+}
+
+function GlossyTooltip({
+  active,
+  payload,
+  label,
+  valuePrefix = '',
+  valueSuffix = '',
+}: {
+  active?: boolean
+  payload?: TooltipEntry[]
+  label?: string | number
+  valuePrefix?: string
+  valueSuffix?: string
+}) {
+  if (!active || !payload?.length) return null
+
+  return (
+    <div className="min-w-[160px] rounded-2xl border border-white/15 bg-[#041d2e]/95 px-3.5 py-2.5 text-white shadow-[0_18px_40px_-10px_rgba(2,20,34,0.65)] backdrop-blur-md">
+      {label !== undefined && label !== null && String(label) !== '' && (
+        <p className="mb-1.5 border-b border-white/10 pb-1 text-[11px] font-bold tracking-wide text-slate-300">
+          {String(label)}
+        </p>
+      )}
+      <div className="space-y-1">
+        {payload.map((entry, idx) => {
+          const name = String(entry.name || entry.dataKey || '')
+          const numericVal = Number(entry.value ?? 0)
+          const formatted = valuePrefix
+            ? `${valuePrefix}${numericVal.toLocaleString('en-IN')}${valueSuffix}`
+            : `${numericVal.toLocaleString('en-IN')}${valueSuffix}`
+          return (
+            <div key={`${name}-${idx}`} className="flex items-center justify-between gap-4 text-xs">
+              <span className="inline-flex items-center gap-1.5 font-medium text-slate-200">
+                <span
+                  className="h-2 w-2 rounded-full"
+                  style={{ backgroundColor: entry.color || entry.payload?.dotColor || '#10b981' }}
+                />
+                {name}
+              </span>
+              <span className="font-bold tabular-nums text-white">{formatted}</span>
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+function formatCompactRupee(value: number) {
+  const num = Number(value) || 0
+  if (num >= 10000000) return `₹${(num / 10000000).toFixed(1)}Cr`
+  if (num >= 100000) return `₹${(num / 100000).toFixed(1)}L`
+  if (num >= 1000) return `₹${(num / 1000).toFixed(0)}k`
+  return `₹${Math.round(num)}`
+}
+
 export function DashboardCharts({
   timeframe = 'daily',
   progressionData,
@@ -47,19 +125,9 @@ export function DashboardCharts({
   ]
 
   const chartData = progressionData && progressionData.length > 0
-    ? progressionData.map(d => ({ ...d, label: d.label || d.day || '' }))
+    ? progressionData.map((d) => ({ ...d, label: d.label || d.day || '' }))
     : defaultDailyData
 
-  // Calculate dynamic max value for scaling bar heights
-  const maxVal = Math.max(...chartData.map(d => Math.max(d.logged, d.completed)), 1)
-  const yTicks = [
-    Math.round(maxVal),
-    Math.round((maxVal * 2) / 3),
-    Math.round(maxVal / 3),
-    0
-  ]
-
-  // Distribution calculations
   const dist = distribution || {
     total: 0,
     pending: 0,
@@ -67,205 +135,165 @@ export function DashboardCharts({
     rejected: 0
   }
 
-  const total = Math.max(dist.total, dist.pending + dist.responded + dist.rejected, 1)
+  const total = Math.max(dist.total, dist.pending + dist.responded + dist.rejected + (dist.appeal || 0), 1)
   const respondedPct = (dist.responded / total) * 100
   const pendingPct = (dist.pending / total) * 100
   const rejectedPct = (dist.rejected / total) * 100
   const appealPct = ((dist.appeal || 0) / total) * 100
 
-  // SVG Circumference: 2 * PI * 38 ≈ 238.76
-  const C = 238.76
-  const respondedOffset = C - (respondedPct / 100) * C
-  const pendingOffset = C - (pendingPct / 100) * C
-  const rejectedOffset = C - (rejectedPct / 100) * C
+  const pieSlices = [
+    { name: 'Responded / Verified', value: dist.responded, fill: 'url(#pieRespondedGrad)', dotColor: '#10b981' },
+    { name: 'Pending', value: dist.pending, fill: 'url(#piePendingGrad)', dotColor: '#f59e0b' },
+    { name: 'Rejected', value: dist.rejected, fill: 'url(#pieRejectedGrad)', dotColor: '#ef4444' },
+    ...((dist.appeal || 0) > 0
+      ? [{ name: 'Appeals', value: dist.appeal || 0, fill: 'url(#pieAppealGrad)', dotColor: '#8b5cf6' }]
+      : []),
+  ].filter((slice) => slice.value > 0)
 
-  const respondedRotation = -90
-  const pendingRotation = -90 + (respondedPct / 100) * 360
-  const rejectedRotation = pendingRotation + (pendingPct / 100) * 360
-  const appealOffset = C - (appealPct / 100) * C
-  const appealRotation = rejectedRotation + (rejectedPct / 100) * 360
+  const hasPieData = pieSlices.length > 0
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
-      {/* Chart 1: Appeals Progression */}
-      <div className="bg-white border border-slate-100 rounded-3xl p-6 shadow-sm hover:shadow-md transition-shadow">
-        <div className="flex justify-between items-center mb-6">
-          <span className="text-xs font-bold text-slate-400 tracking-wider uppercase">
-            APPEALS & VERIFICATION PROGRESSION
-          </span>
-          <span className="text-[9px] font-bold text-[#42638C] bg-slate-100 px-2.5 py-1 rounded-full uppercase tracking-wider">
+      {/* Chart 1: Appeals & Verification Progression */}
+      <div className="relative overflow-hidden rounded-3xl border border-slate-200/80 bg-gradient-to-b from-white to-slate-50/50 p-6 shadow-[0_14px_34px_-16px_rgba(15,23,42,0.14)] transition-shadow hover:shadow-[0_18px_40px_-16px_rgba(15,23,42,0.18)]">
+        <div className="pointer-events-none absolute -right-12 -top-12 h-36 w-36 rounded-full bg-indigo-400/10 blur-2xl" />
+
+        <div className="relative z-10 flex flex-wrap justify-between items-center gap-2 mb-5">
+          <div>
+            <span className="text-sm font-extrabold text-slate-900 tracking-tight block">
+              Appeals &amp; Verification Progression
+            </span>
+            <span className="text-[11px] font-medium text-slate-500">
+              Logged cases compared against completed verifications
+            </span>
+          </div>
+          <span className="text-[10px] font-extrabold text-indigo-700 bg-indigo-50 border border-indigo-200/80 px-3 py-1 rounded-full uppercase tracking-wider">
             {timeframe.toUpperCase()} METRICS
           </span>
         </div>
-        
-        {/* Legends */}
-        <div className="flex gap-4 justify-center mb-6 text-[11px] font-bold text-slate-500">
-          <div className="flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-sm bg-[#5850EC]"></span>
-            <span>Logged Cases</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-sm bg-[#10B981]"></span>
-            <span>Completed Cases</span>
-          </div>
-        </div>
 
-        {/* Bar Chart Container */}
-        <div className="relative h-60 flex flex-col justify-between pt-4">
-          {/* Grid lines */}
-          <div className="absolute inset-x-0 bottom-6 top-4 flex flex-col justify-between pointer-events-none">
-            <div className="border-b border-slate-100 w-full h-0"></div>
-            <div className="border-b border-slate-100 w-full h-0"></div>
-            <div className="border-b border-slate-100 w-full h-0"></div>
-            <div className="border-b border-slate-200 w-full h-0"></div>
-          </div>
-
-          {/* Y-Axis & Bars */}
-          <div className="flex-1 flex items-stretch">
-            {/* Y Axis Labels */}
-            <div className="w-7 flex flex-col justify-between text-[10px] text-slate-400 font-bold pr-2 pb-6">
-              <span>{yTicks[0]}</span>
-              <span>{yTicks[1]}</span>
-              <span>{yTicks[2]}</span>
-              <span>0</span>
-            </div>
-
-            {/* Columns Area */}
-            <div className="flex-1 flex justify-around items-end pb-6">
-              {chartData.map((item, idx) => (
-                <div key={item.label || idx} className="flex flex-col items-center gap-2 group">
-                  <div className="flex items-end gap-1.5 h-32 relative">
-                    {/* Tooltip on hover */}
-                    <div className="absolute -top-7 left-1/2 -translate-x-1/2 hidden group-hover:flex items-center px-1.5 py-0.5 bg-slate-900 text-white text-[9px] rounded font-mono z-20 whitespace-nowrap shadow-md">
-                      L:{item.logged} | C:{item.completed}
-                    </div>
-
-                    {/* Logged Bar */}
-                    <div 
-                      style={{ height: `${Math.max((item.logged / maxVal) * 100, 4)}%` }} 
-                      className="w-3 bg-[#5850EC] rounded-t transition-all duration-300 group-hover:brightness-110"
-                    />
-                    {/* Completed Bar */}
-                    <div 
-                      style={{ height: `${Math.max((item.completed / maxVal) * 100, 4)}%` }} 
-                      className="w-3 bg-[#10B981] rounded-t transition-all duration-300 group-hover:brightness-110"
-                    />
-                  </div>
-                  <span className="text-[10px] text-slate-400 font-bold">{item.label}</span>
-                </div>
-              ))}
-            </div>
-          </div>
+        <div className="h-64 relative z-10">
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={chartData} margin={{ top: 10, right: 12, left: -12, bottom: 0 }} barGap={6}>
+              <defs>
+                <linearGradient id="loggedCasesGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#6366f1" />
+                  <stop offset="100%" stopColor="#4338ca" />
+                </linearGradient>
+                <linearGradient id="completedCasesGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#34d399" />
+                  <stop offset="100%" stopColor="#059669" />
+                </linearGradient>
+              </defs>
+              <CartesianGrid stroke="#e2e8f0" strokeDasharray="3 4" vertical={false} />
+              <XAxis
+                dataKey="label"
+                axisLine={false}
+                tickLine={false}
+                tickMargin={8}
+                tick={{ fontSize: 10.5, fill: '#64748b', fontWeight: 600 }}
+              />
+              <YAxis
+                axisLine={false}
+                tickLine={false}
+                allowDecimals={false}
+                tick={{ fontSize: 10.5, fill: '#64748b', fontWeight: 600 }}
+              />
+              <Tooltip
+                cursor={{ fill: 'rgba(99, 102, 241, 0.05)', radius: 8 }}
+                content={<GlossyTooltip valueSuffix=" cases" />}
+              />
+              <Legend wrapperStyle={{ fontSize: 11, paddingTop: 8, fontWeight: 600 }} iconType="circle" />
+              <Bar dataKey="logged" name="Logged Cases" fill="url(#loggedCasesGrad)" radius={[6, 6, 0, 0]} maxBarSize={22} />
+              <Bar dataKey="completed" name="Completed Cases" fill="url(#completedCasesGrad)" radius={[6, 6, 0, 0]} maxBarSize={22} />
+            </BarChart>
+          </ResponsiveContainer>
         </div>
       </div>
 
       {/* Chart 2: Compliance Distribution */}
-      <div className="bg-white border border-slate-100 rounded-3xl p-6 shadow-sm hover:shadow-md transition-shadow">
-        <div className="flex justify-between items-center mb-6">
-          <span className="text-xs font-bold text-slate-400 tracking-wider uppercase">COMPLIANCE DISTRIBUTION</span>
-          <span className="text-[9px] font-bold text-emerald-600 bg-emerald-50 px-2.5 py-1 rounded-full uppercase tracking-wider">
+      <div className="relative overflow-hidden rounded-3xl border border-slate-200/80 bg-gradient-to-b from-white to-slate-50/50 p-6 shadow-[0_14px_34px_-16px_rgba(15,23,42,0.14)] transition-shadow hover:shadow-[0_18px_40px_-16px_rgba(15,23,42,0.18)]">
+        <div className="pointer-events-none absolute -right-12 -top-12 h-36 w-36 rounded-full bg-emerald-400/10 blur-2xl" />
+
+        <div className="relative z-10 flex flex-wrap justify-between items-center gap-2 mb-5">
+          <div>
+            <span className="text-sm font-extrabold text-slate-900 tracking-tight block">
+              Compliance Distribution
+            </span>
+            <span className="text-[11px] font-medium text-slate-500">
+              Current verification status breakdown
+            </span>
+          </div>
+          <span className="text-[10px] font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200/80 px-3 py-1 rounded-full uppercase tracking-wider">
             STATUS BREAKDOWN
           </span>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-center">
-          {/* Dynamic Donut Chart SVG */}
-          <div className="flex flex-col justify-center items-center relative">
-            <div className="relative w-44 h-44">
-              <svg className="w-full h-full" viewBox="0 0 100 100">
-                {/* Background Ring */}
-                <circle 
-                  cx="50" 
-                  cy="50" 
-                  r="38" 
-                  fill="transparent" 
-                  stroke="#F1F5F9" 
-                  strokeWidth="12" 
-                />
-                {/* Responded segment (Green) */}
-                {dist.responded > 0 && (
-                  <circle 
-                    cx="50" 
-                    cy="50" 
-                    r="38" 
-                    fill="transparent" 
-                    stroke="#10B981" 
-                    strokeWidth="12" 
-                    strokeDasharray={C} 
-                    strokeDashoffset={respondedOffset}
-                    transform={`rotate(${respondedRotation} 50 50)`}
-                    className="transition-all duration-500"
-                  />
-                )}
-                {/* Pending segment (Orange/Amber) */}
-                {dist.pending > 0 && (
-                  <circle 
-                    cx="50" 
-                    cy="50" 
-                    r="38" 
-                    fill="transparent" 
-                    stroke="#F59E0B" 
-                    strokeWidth="12" 
-                    strokeDasharray={C} 
-                    strokeDashoffset={pendingOffset} 
-                    transform={`rotate(${pendingRotation} 50 50)`}
-                    className="transition-all duration-500"
-                  />
-                )}
-                {/* Rejected segment (Red) */}
-                {dist.rejected > 0 && (
-                  <circle 
-                    cx="50" 
-                    cy="50" 
-                    r="38" 
-                    fill="transparent" 
-                    stroke="#EF4444" 
-                    strokeWidth="12" 
-                    strokeDasharray={C} 
-                    strokeDashoffset={rejectedOffset} 
-                    transform={`rotate(${rejectedRotation} 50 50)`}
-                    className="transition-all duration-500"
-                  />
-                )}
-                {(dist.appeal || 0) > 0 && (
-                  <circle
-                    cx="50"
-                    cy="50"
-                    r="38"
-                    fill="transparent"
-                    stroke="#8B5CF6"
-                    strokeWidth="12"
-                    strokeDasharray={C}
-                    strokeDashoffset={appealOffset}
-                    transform={`rotate(${appealRotation} 50 50)`}
-                    className="transition-all duration-500"
-                  />
-                )}
-              </svg>
-
-              {/* Center Stat */}
-              <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-                <span className="text-2xl font-extrabold text-slate-900">{dist.total}</span>
-                <span className="text-[10px] font-bold text-slate-400 uppercase">Total Cases</span>
-              </div>
+        <div className="relative z-10 grid grid-cols-1 md:grid-cols-12 gap-5 items-center">
+          {/* Recharts Glossy Donut Chart */}
+          <div className="relative h-56 md:col-span-6 flex items-center justify-center">
+            <ResponsiveContainer width="100%" height="100%">
+              <PieChart>
+                <defs>
+                  <linearGradient id="pieRespondedGrad" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0%" stopColor="#34d399" />
+                    <stop offset="100%" stopColor="#059669" />
+                  </linearGradient>
+                  <linearGradient id="piePendingGrad" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0%" stopColor="#fbbf24" />
+                    <stop offset="100%" stopColor="#d97706" />
+                  </linearGradient>
+                  <linearGradient id="pieRejectedGrad" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0%" stopColor="#fb7185" />
+                    <stop offset="100%" stopColor="#dc2626" />
+                  </linearGradient>
+                  <linearGradient id="pieAppealGrad" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0%" stopColor="#a78bfa" />
+                    <stop offset="100%" stopColor="#7c3aed" />
+                  </linearGradient>
+                </defs>
+                <Pie
+                  data={hasPieData ? pieSlices : [{ name: 'No Cases', value: 1, fill: '#e2e8f0', dotColor: '#cbd5e1' }]}
+                  dataKey="value"
+                  nameKey="name"
+                  innerRadius={58}
+                  outerRadius={86}
+                  paddingAngle={hasPieData ? 4 : 0}
+                  stroke="#ffffff"
+                  strokeWidth={3}
+                >
+                  {(hasPieData ? pieSlices : [{ name: 'No Cases', value: 1, fill: '#e2e8f0', dotColor: '#cbd5e1' }]).map((slice) => (
+                    <Cell key={slice.name} fill={slice.fill} />
+                  ))}
+                </Pie>
+                {hasPieData && <Tooltip content={<GlossyTooltip valueSuffix=" cases" />} />}
+              </PieChart>
+            </ResponsiveContainer>
+            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Total</span>
+              <span className="text-2xl font-extrabold tabular-nums text-slate-900">{dist.total}</span>
+              <span className="text-[10px] font-semibold text-emerald-600">{Math.round(respondedPct)}% Verified</span>
             </div>
           </div>
 
-          {/* Donut Legend */}
-          <div className="flex flex-col gap-2.5">
+          {/* Donut Legend Pills */}
+          <div className="md:col-span-6 flex flex-col gap-2">
             {[
-              { label: 'Total Cases', value: dist.total, pct: '100%', color: 'bg-[#5850EC]' },
-              { label: 'Pending', value: dist.pending, pct: `${Math.round(pendingPct)}%`, color: 'bg-[#F59E0B]' },
-              { label: 'Responded / Verified', value: dist.responded, pct: `${Math.round(respondedPct)}%`, color: 'bg-[#10B981]' },
-              { label: 'Rejected', value: dist.rejected, pct: `${Math.round(rejectedPct)}%`, color: 'bg-[#EF4444]' },
+              { label: 'Total Cases', value: dist.total, pct: '100%', color: 'bg-indigo-500' },
+              { label: 'Pending', value: dist.pending, pct: `${Math.round(pendingPct)}%`, color: 'bg-amber-500' },
+              { label: 'Responded / Verified', value: dist.responded, pct: `${Math.round(respondedPct)}%`, color: 'bg-emerald-500' },
+              { label: 'Rejected', value: dist.rejected, pct: `${Math.round(rejectedPct)}%`, color: 'bg-rose-500' },
               ...(dist.appeal ? [{ label: 'Appeals', value: dist.appeal, pct: `${Math.round(appealPct)}%`, color: 'bg-violet-500' }] : []),
             ].map((legend) => (
-              <div key={legend.label} className="bg-slate-50/70 hover:bg-slate-50 rounded-xl p-3 flex justify-between items-center text-xs font-bold text-slate-600 transition-colors">
+              <div
+                key={legend.label}
+                className="rounded-2xl border border-slate-200/80 bg-white px-3.5 py-2.5 flex justify-between items-center text-xs font-bold text-slate-700 shadow-2xs transition-colors hover:bg-slate-50"
+              >
                 <div className="flex items-center gap-2">
-                  <span className={`w-2.5 h-2.5 rounded-full ${legend.color}`}></span>
+                  <span className={`w-2.5 h-2.5 rounded-full ${legend.color}`} />
                   <span>{legend.label}</span>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5 tabular-nums">
                   <span className="text-slate-900 font-extrabold">{legend.value}</span>
                   <span className="text-[10px] text-slate-400 font-mono">({legend.pct})</span>
                 </div>
@@ -304,9 +332,9 @@ function computeTelemetryData(timeframe: 'daily' | 'weekly' | 'monthly', passedR
       const dayName = days[dayIdx]
       const amt = r.amount || 1499
       if (map[dayName]) {
-        map[dayName].count += 1
+        map[dayName].count += r.count ?? 1
         map[dayName].revenue += amt
-        if (r.status !== 'Rejected') map[dayName].paid += 1
+        if (r.status !== 'Rejected') map[dayName].paid += r.count ?? 1
       }
     })
 
@@ -327,9 +355,9 @@ function computeTelemetryData(timeframe: 'daily' | 'weekly' | 'monthly', passedR
       const weekName = weeks[weekIdx]
       const amt = r.amount || 1499
       if (map[weekName]) {
-        map[weekName].count += 1
+        map[weekName].count += r.count ?? 1
         map[weekName].revenue += amt
-        if (r.status !== 'Rejected') map[weekName].paid += 1
+        if (r.status !== 'Rejected') map[weekName].paid += r.count ?? 1
       }
     })
 
@@ -350,9 +378,9 @@ function computeTelemetryData(timeframe: 'daily' | 'weekly' | 'monthly', passedR
       const mName = months[mIdx]
       const amt = r.amount || 1499
       if (map[mName]) {
-        map[mName].count += 1
+        map[mName].count += r.count ?? 1
         map[mName].revenue += amt
-        if (r.status !== 'Rejected') map[mName].paid += 1
+        if (r.status !== 'Rejected') map[mName].paid += r.count ?? 1
       }
     })
 
@@ -373,32 +401,25 @@ export function TransactionTelemetryChart({ timeframe = 'daily', records }: Tran
   useEffect(() => {
     setCurrentData(computeTelemetryData(timeframe, records))
   }, [timeframe, records])
-  const maxRevenue = Math.max(...currentData.map(d => d.revenue), 1)
+
   const totalRevenue = currentData.reduce((acc, d) => acc + d.revenue, 0)
   const totalTransactions = currentData.reduce((acc, d) => acc + d.count, 0)
   const avgTicket = Math.round(totalRevenue / Math.max(totalTransactions, 1))
 
-  const yTicks = [
-    `₹${(maxRevenue / 1000).toFixed(0)}k`,
-    `₹${((maxRevenue * 2) / 3000).toFixed(0)}k`,
-    `₹${(maxRevenue / 3000).toFixed(0)}k`,
-    '₹0'
-  ]
-
   return (
-    <div className="w-full bg-white border border-slate-100 rounded-3xl p-6 sm:p-8 shadow-sm hover:shadow-md transition-shadow mb-8 relative overflow-hidden">
-      {/* Background Accent Glow */}
-      <div className="absolute top-0 right-0 w-80 h-80 bg-emerald-500/5 rounded-full blur-3xl pointer-events-none"></div>
+    <div className="w-full relative overflow-hidden rounded-3xl border border-slate-200/80 bg-gradient-to-b from-white to-slate-50/50 p-6 sm:p-8 shadow-[0_16px_38px_-16px_rgba(15,23,42,0.14)] mb-8">
+      {/* Ambient Accent Glow */}
+      <div className="pointer-events-none absolute -top-12 -right-12 w-80 h-80 bg-emerald-400/10 rounded-full blur-3xl" />
 
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 relative z-10">
         <div>
-          <div className="flex items-center gap-2 mb-1">
-            <span className="text-xs font-extrabold text-slate-400 tracking-wider uppercase">
-              TRANSACTION & REVENUE ANALYTICS
+          <div className="flex flex-wrap items-center gap-2 mb-1">
+            <span className="text-base font-extrabold text-slate-900 tracking-tight">
+              Transaction &amp; Revenue Analytics
             </span>
-            <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-extrabold text-[9px] uppercase tracking-wider border border-emerald-200">
-              Superadmin Only
+            <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-extrabold text-[10px] uppercase tracking-wider border border-emerald-200">
+              Executive Telemetry
             </span>
           </div>
           <p className="text-xs text-slate-500">
@@ -408,23 +429,23 @@ export function TransactionTelemetryChart({ timeframe = 'daily', records }: Tran
 
         {/* Quick KPI Badges */}
         <div className="flex flex-wrap items-center gap-3">
-          <div className="bg-slate-50 border border-slate-200/60 rounded-xl px-3.5 py-2 flex flex-col items-start">
-            <span className="text-[10px] font-bold text-slate-400 uppercase">Period Volume</span>
-            <span className="text-sm font-extrabold text-slate-900 font-mono">
+          <div className="bg-white border border-slate-200/80 rounded-2xl px-4 py-2 shadow-2xs flex flex-col items-start">
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Period Volume</span>
+            <span className="text-sm font-extrabold text-slate-900 font-mono tabular-nums">
               ₹{totalRevenue.toLocaleString('en-IN')}
             </span>
           </div>
 
-          <div className="bg-slate-50 border border-slate-200/60 rounded-xl px-3.5 py-2 flex flex-col items-start">
-            <span className="text-[10px] font-bold text-slate-400 uppercase">Total Orders</span>
-            <span className="text-sm font-extrabold text-indigo-600 font-mono">
+          <div className="bg-white border border-slate-200/80 rounded-2xl px-4 py-2 shadow-2xs flex flex-col items-start">
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Total Orders</span>
+            <span className="text-sm font-extrabold text-indigo-600 font-mono tabular-nums">
               {totalTransactions} txns
             </span>
           </div>
 
-          <div className="bg-slate-50 border border-slate-200/60 rounded-xl px-3.5 py-2 flex flex-col items-start">
-            <span className="text-[10px] font-bold text-slate-400 uppercase">Avg Ticket</span>
-            <span className="text-sm font-extrabold text-emerald-600 font-mono">
+          <div className="bg-white border border-slate-200/80 rounded-2xl px-4 py-2 shadow-2xs flex flex-col items-start">
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Avg Ticket</span>
+            <span className="text-sm font-extrabold text-emerald-600 font-mono tabular-nums">
               ₹{avgTicket.toLocaleString('en-IN')}
             </span>
           </div>
@@ -432,14 +453,14 @@ export function TransactionTelemetryChart({ timeframe = 'daily', records }: Tran
       </div>
 
       {/* Legends */}
-      <div className="flex flex-wrap items-center justify-between gap-4 mb-6 pb-4 border-b border-slate-100 text-[11px] font-bold text-slate-500">
+      <div className="flex flex-wrap items-center justify-between gap-4 mb-5 pb-4 border-b border-slate-200/70 text-[11px] font-bold text-slate-500 relative z-10">
         <div className="flex items-center gap-4">
           <div className="flex items-center gap-1.5">
-            <span className="w-3 h-3 rounded-md bg-gradient-to-tr from-[#0680A6] to-[#10B981]"></span>
+            <span className="w-3 h-3 rounded-md bg-gradient-to-tr from-[#0891b2] to-[#10B981]" />
             <span>Settled Revenue (₹)</span>
           </div>
           <div className="flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-indigo-500"></span>
+            <span className="w-2.5 h-2.5 rounded-full bg-indigo-500" />
             <span>Transaction Count</span>
           </div>
         </div>
@@ -449,80 +470,80 @@ export function TransactionTelemetryChart({ timeframe = 'daily', records }: Tran
         </div>
       </div>
 
-      {/* Full Width Bar Chart Container */}
-      <div className="relative h-64 flex flex-col justify-between pt-4">
-        {/* Grid lines */}
-        <div className="absolute inset-x-0 bottom-6 top-4 flex flex-col justify-between pointer-events-none">
-          <div className="border-b border-slate-100 w-full h-0"></div>
-          <div className="border-b border-slate-100 w-full h-0"></div>
-          <div className="border-b border-slate-100 w-full h-0"></div>
-          <div className="border-b border-slate-200 w-full h-0"></div>
-        </div>
-
-        {/* Y-Axis & Bars */}
-        <div className="flex-1 flex items-stretch">
-          {/* Y Axis Labels */}
-          <div className="w-12 flex flex-col justify-between text-[10px] text-slate-400 font-mono font-bold pr-2 pb-6">
-            <span>{yTicks[0]}</span>
-            <span>{yTicks[1]}</span>
-            <span>{yTicks[2]}</span>
-            <span>{yTicks[3]}</span>
-          </div>
-
-          {/* Columns Area */}
-          <div className="flex-1 flex justify-around items-end pb-6 gap-2">
-            {currentData.map((item, idx) => {
-              const heightPct = Math.max((item.revenue / maxRevenue) * 100, 6)
-              return (
-                <div key={item.label || idx} className="flex-1 flex flex-col items-center gap-2 group max-w-[60px]">
-                  <div className="w-full flex items-end justify-center h-40 relative">
-                    {/* Tooltip on hover */}
-                    <div className="absolute -top-12 left-1/2 -translate-x-1/2 hidden group-hover:flex flex-col items-center px-2.5 py-1.5 bg-slate-900 text-white text-[10px] rounded-xl font-mono z-30 whitespace-nowrap shadow-xl border border-slate-700">
-                      <span className="font-bold text-emerald-400">₹{item.revenue.toLocaleString('en-IN')}</span>
-                      <span className="text-[9px] text-slate-300">{item.count} orders ({item.paid} paid)</span>
-                    </div>
-
-                    {/* Gradient Bar */}
-                    <div
-                      style={{ height: `${heightPct}%` }}
-                      className="w-full max-w-[32px] bg-gradient-to-t from-[#0680A6] to-[#10B981] rounded-t-xl transition-all duration-300 group-hover:brightness-110 shadow-xs relative"
-                    >
-                      {/* Inner highlight */}
-                      <div className="absolute inset-x-1 top-1 h-1 bg-white/30 rounded-full"></div>
-                    </div>
-                  </div>
-                  <span className="text-[10px] text-slate-500 font-bold truncate max-w-full">{item.label}</span>
-                </div>
-              )
-            })}
-          </div>
-        </div>
+      {/* Glossy Area Chart */}
+      <div className="h-72 relative z-10">
+        <ResponsiveContainer width="100%" height="100%">
+          <AreaChart data={currentData} margin={{ top: 10, right: 16, left: 4, bottom: 0 }}>
+            <defs>
+              <linearGradient id="telemetryRevenueArea" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#10b981" stopOpacity={0.38} />
+                <stop offset="55%" stopColor="#0891b2" stopOpacity={0.14} />
+                <stop offset="100%" stopColor="#0891b2" stopOpacity={0.0} />
+              </linearGradient>
+              <linearGradient id="telemetryRevenueStroke" x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0%" stopColor="#0284c7" />
+                <stop offset="50%" stopColor="#0d9488" />
+                <stop offset="100%" stopColor="#10b981" />
+              </linearGradient>
+              <filter id="telemetryGlow" x="-10%" y="-20%" width="120%" height="150%">
+                <feDropShadow dx="0" dy="4" stdDeviation="4" floodColor="#0d9488" floodOpacity="0.28" />
+              </filter>
+            </defs>
+            <CartesianGrid stroke="#e2e8f0" strokeDasharray="3 4" vertical={false} />
+            <XAxis
+              dataKey="label"
+              axisLine={false}
+              tickLine={false}
+              tickMargin={10}
+              tick={{ fontSize: 11, fill: '#64748b', fontWeight: 600 }}
+            />
+            <YAxis
+              axisLine={false}
+              tickLine={false}
+              tickFormatter={(value) => formatCompactRupee(Number(value))}
+              tick={{ fontSize: 10.5, fill: '#64748b', fontWeight: 600 }}
+              width={60}
+            />
+            <Tooltip
+              cursor={{ stroke: '#0d9488', strokeWidth: 1, strokeDasharray: '4 4' }}
+              content={<GlossyTooltip valuePrefix="₹" />}
+            />
+            <Area
+              type="monotone"
+              dataKey="revenue"
+              name="Settled Revenue"
+              stroke="url(#telemetryRevenueStroke)"
+              strokeWidth={3}
+              fill="url(#telemetryRevenueArea)"
+              filter="url(#telemetryGlow)"
+              activeDot={{ r: 6, fill: '#0d9488', stroke: '#ffffff', strokeWidth: 2.5 }}
+            />
+          </AreaChart>
+        </ResponsiveContainer>
       </div>
     </div>
   )
 }
 
- 
 export interface ContributorCardItem {
   columnName: string
   value: string | number
 }
- 
+
 export interface ContributorBarChartProps {
   cards: ContributorCardItem[]
   loading?: boolean
 }
- 
+
 const contributorMetricMeta: Record<
   string,
   {
     title: string
     shortLabel: string
     color: string
-    gradient: string
-    border: string
+    gradStart: string
+    gradEnd: string
     iconBg: string
-    textColor: string
     icon: React.ElementType
   }
 > = {
@@ -530,54 +551,49 @@ const contributorMetricMeta: Record<
     title: 'Contributor Count',
     shortLabel: 'Contributors',
     color: '#6366F1',
-    gradient: 'from-[#4F46E5] to-[#6366F1]',
-    border: 'border-indigo-200',
+    gradStart: '#818cf8',
+    gradEnd: '#4f46e5',
     iconBg: 'bg-indigo-50 text-indigo-600',
-    textColor: 'text-indigo-600',
     icon: Folder,
   },
   TotalRequest: {
     title: 'Total Requests',
     shortLabel: 'Total Requests',
     color: '#3B82F6',
-    gradient: 'from-[#2563EB] to-[#38BDF8]',
-    border: 'border-blue-200',
+    gradStart: '#38bdf8',
+    gradEnd: '#2563eb',
     iconBg: 'bg-blue-50 text-blue-600',
-    textColor: 'text-blue-600',
     icon: ListChecks,
   },
   CompletedRequest: {
     title: 'Completed Requests',
     shortLabel: 'Completed',
     color: '#10B981',
-    gradient: 'from-[#059669] to-[#10B981]',
-    border: 'border-emerald-200',
+    gradStart: '#34d399',
+    gradEnd: '#059669',
     iconBg: 'bg-emerald-50 text-emerald-600',
-    textColor: 'text-emerald-600',
     icon: CheckCircle2,
   },
   PendingRequest: {
     title: 'Pending Requests',
     shortLabel: 'Pending',
     color: '#F59E0B',
-    gradient: 'from-[#D97706] to-[#F59E0B]',
-    border: 'border-amber-200',
+    gradStart: '#fbbf24',
+    gradEnd: '#d97706',
     iconBg: 'bg-amber-50 text-amber-600',
-    textColor: 'text-amber-600',
     icon: Ban,
   },
   InProgressRequest: {
     title: 'In Progress Requests',
     shortLabel: 'In Progress',
     color: '#EC4899',
-    gradient: 'from-[#DB2777] to-[#EC4899]',
-    border: 'border-pink-200',
+    gradStart: '#f472b6',
+    gradEnd: '#db2777',
     iconBg: 'bg-pink-50 text-pink-600',
-    textColor: 'text-pink-600',
     icon: ListTodo,
   },
 }
- 
+
 function getContributorMeta(columnName: string) {
   if (contributorMetricMeta[columnName]) {
     return contributorMetricMeta[columnName]
@@ -586,60 +602,55 @@ function getContributorMeta(columnName: string) {
     (k) => k.toLowerCase() === columnName.toLowerCase()
   )
   if (key) return contributorMetricMeta[key]
- 
+
   const title =
     columnName
       .replace(/([a-z])([A-Z])/g, '$1 $2')
       .replace(/^./, (str) => str.toUpperCase()) || columnName
- 
+
   return {
     title,
     shortLabel: title,
     color: '#0D9488',
-    gradient: 'from-[#0D9488] to-[#14B8A6]',
-    border: 'border-teal-200',
+    gradStart: '#2dd4bf',
+    gradEnd: '#0f766e',
     iconBg: 'bg-teal-50 text-teal-600',
-    textColor: 'text-teal-600',
     icon: Activity,
   }
 }
- 
+
 export function ContributorBarChart({
   cards = [],
   loading = false,
 }: ContributorBarChartProps) {
   const [viewMode, setViewMode] = useState<'split' | 'expanded'>('split')
- 
+
   if (loading) {
     return (
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 mb-8 animate-pulse">
-        <div className="lg:col-span-7 bg-white border border-slate-100 rounded-3xl p-6 sm:p-8 h-80 flex flex-col justify-between shadow-sm">
+        <div className="lg:col-span-7 bg-white border border-slate-200/80 rounded-3xl p-6 sm:p-8 h-80 flex flex-col justify-between shadow-sm">
           <div className="flex justify-between items-center mb-6">
-            <div className="h-4 bg-slate-200 rounded w-48"></div>
-            <div className="h-4 bg-slate-200 rounded w-24"></div>
+            <div className="h-4 bg-slate-200 rounded w-48" />
+            <div className="h-4 bg-slate-200 rounded w-24" />
           </div>
           <div className="h-44 flex items-end justify-around gap-4 pb-4">
             {Array.from({ length: 5 }).map((_, i) => (
               <div key={i} className="flex-1 flex flex-col items-center gap-2">
-                <div
-                  className="w-10 bg-slate-200 rounded-t-xl"
-                  style={{ height: `${30 + i * 15}%` }}
-                ></div>
-                <div className="w-12 h-3 bg-slate-100 rounded"></div>
+                <div className="w-10 bg-slate-200 rounded-t-xl" style={{ height: `${30 + i * 15}%` }} />
+                <div className="w-12 h-3 bg-slate-100 rounded" />
               </div>
             ))}
           </div>
         </div>
-        <div className="lg:col-span-5 bg-white border border-slate-100 rounded-3xl p-6 sm:p-8 h-80 flex flex-col justify-between shadow-sm">
-          <div className="h-4 bg-slate-200 rounded w-36 mb-6"></div>
-          <div className="w-40 h-40 rounded-full border-8 border-slate-100 self-center"></div>
-          <div className="h-3 bg-slate-100 rounded w-3/4 self-center mt-4"></div>
+        <div className="lg:col-span-5 bg-white border border-slate-200/80 rounded-3xl p-6 sm:p-8 h-80 flex flex-col justify-between shadow-sm">
+          <div className="h-4 bg-slate-200 rounded w-36 mb-6" />
+          <div className="w-40 h-40 rounded-full border-8 border-slate-100 self-center" />
+          <div className="h-3 bg-slate-100 rounded w-3/4 self-center mt-4" />
         </div>
       </div>
     )
   }
- 
-  // Parse card values into numbers
+
   const chartItems = cards.map((card) => {
     const rawVal =
       typeof card.value === 'number'
@@ -649,85 +660,58 @@ export function ContributorBarChart({
     const meta = getContributorMeta(card.columnName)
     return {
       columnName: card.columnName,
+      shortLabel: meta.shortLabel,
       numericVal,
       meta,
+      gradId: `contribGrad_${card.columnName.replace(/[^a-zA-Z0-9]/g, '')}`,
     }
   })
- 
+
   if (chartItems.length === 0) {
     return null
   }
- 
-  // Extract core metric values
-  const totalItem = chartItems.find((i) =>
-    i.columnName.toLowerCase().includes('total')
-  )
-  const completedItem = chartItems.find((i) =>
-    i.columnName.toLowerCase().includes('complet')
-  )
-  const pendingItem = chartItems.find((i) =>
-    i.columnName.toLowerCase().includes('pend')
-  )
+
+  const totalItem = chartItems.find((i) => i.columnName.toLowerCase().includes('total'))
+  const completedItem = chartItems.find((i) => i.columnName.toLowerCase().includes('complet'))
+  const pendingItem = chartItems.find((i) => i.columnName.toLowerCase().includes('pend'))
   const inProgressItem = chartItems.find(
-    (i) =>
-      i.columnName.toLowerCase().includes('progress') ||
-      i.columnName.toLowerCase().includes('process')
+    (i) => i.columnName.toLowerCase().includes('progress') || i.columnName.toLowerCase().includes('process')
   )
-  const contributorCountItem = chartItems.find((i) =>
-    i.columnName.toLowerCase().includes('contributor')
-  )
- 
+  const contributorCountItem = chartItems.find((i) => i.columnName.toLowerCase().includes('contributor'))
+
   const completedCount = completedItem?.numericVal || 0
   const pendingCount = pendingItem?.numericVal || 0
   const inProgressCount = inProgressItem?.numericVal || 0
   const totalCount = totalItem
     ? totalItem.numericVal
     : completedCount + pendingCount + inProgressCount
- 
-  const completionRate =
-    totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0
- 
-  // Chart scaling
-  const maxVal = Math.max(...chartItems.map((d) => d.numericVal), 1)
-  const chartMax = Math.max(Math.ceil(maxVal * 1.15), 5)
-  const yTicks = [
-    chartMax,
-    Math.round((chartMax * 3) / 4),
-    Math.round((chartMax * 2) / 4),
-    Math.round(chartMax / 4),
-    0,
-  ]
- 
-  // Distribution Donut SVG math
-  const donutTotal = Math.max(
-    totalCount,
-    completedCount + pendingCount + inProgressCount,
-    1
-  )
+
+  const completionRate = totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0
+
+  const donutTotal = Math.max(totalCount, completedCount + pendingCount + inProgressCount, 1)
   const completedPct = (completedCount / donutTotal) * 100
   const inProgressPct = (inProgressCount / donutTotal) * 100
   const pendingPct = (pendingCount / donutTotal) * 100
- 
-  const C = 238.76
-  const completedOffset = C - (completedPct / 100) * C
-  const inProgressOffset = C - (inProgressPct / 100) * C
-  const pendingOffset = C - (pendingPct / 100) * C
- 
-  const completedRotation = -90
-  const inProgressRotation = -90 + (completedPct / 100) * 360
-  const pendingRotation = inProgressRotation + (inProgressPct / 100) * 360
- 
+
+  const donutSlices = [
+    { name: 'Completed', value: completedCount, fill: 'url(#contribDonutCompleted)', dotColor: '#10b981' },
+    { name: 'In Progress', value: inProgressCount, fill: 'url(#contribDonutProgress)', dotColor: '#ec4899' },
+    { name: 'Pending', value: pendingCount, fill: 'url(#contribDonutPending)', dotColor: '#f59e0b' },
+  ].filter((s) => s.value > 0)
+
+  const hasDonutData = donutSlices.length > 0
+
   return (
     <div className="w-full mb-8">
       {/* Chart Section Header with View Mode Toggle */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4 select-none">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5 select-none">
         <div>
           <div className="flex items-center gap-2 mb-1">
-            <span className="text-xs font-black text-slate-500 tracking-wider uppercase">
+            <span className="text-sm font-extrabold text-slate-900 tracking-tight uppercase">
               Contributor Performance Telemetry
             </span>
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-extrabold text-[9px] uppercase tracking-wider border border-emerald-200">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-extrabold text-[10px] uppercase tracking-wider border border-emerald-200">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
               Live Card Telemetry
             </span>
           </div>
@@ -735,15 +719,15 @@ export function ContributorBarChart({
             Real-time request metrics, completion ratio, and workflow volume visualized from your contributor cards.
           </p>
         </div>
- 
+
         {/* View Toggle */}
-        <div className="flex items-center gap-2 bg-slate-100 p-1 rounded-xl self-start sm:self-auto border border-slate-200/60">
+        <div className="flex items-center gap-1.5 bg-slate-100/90 p-1 rounded-2xl self-start sm:self-auto border border-slate-200/80 shadow-inner">
           <button
             type="button"
             onClick={() => setViewMode('split')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+            className={`cursor-pointer inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all ${
               viewMode === 'split'
-                ? 'bg-white text-slate-800 shadow-xs'
+                ? 'bg-gradient-to-r from-[#064e5b] to-[#0d9488] text-white shadow-sm'
                 : 'text-slate-500 hover:text-slate-800'
             }`}
           >
@@ -753,9 +737,9 @@ export function ContributorBarChart({
           <button
             type="button"
             onClick={() => setViewMode('expanded')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+            className={`cursor-pointer inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all ${
               viewMode === 'expanded'
-                ? 'bg-white text-slate-800 shadow-xs'
+                ? 'bg-gradient-to-r from-[#064e5b] to-[#0d9488] text-white shadow-sm'
                 : 'text-slate-500 hover:text-slate-800'
             }`}
           >
@@ -764,30 +748,28 @@ export function ContributorBarChart({
           </button>
         </div>
       </div>
- 
+
       {/* Grid container */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-        {/* 1. Bar Chart Card */}
+        {/* 1. Glossy Bar Chart Card */}
         <div
           className={`${
             viewMode === 'expanded' ? 'lg:col-span-12' : 'lg:col-span-7'
-          } bg-white border border-slate-100 rounded-3xl p-6 sm:p-7 shadow-sm hover:shadow-md transition-all relative overflow-hidden flex flex-col justify-between`}
+          } rounded-3xl border border-slate-200/80 bg-gradient-to-b from-white to-slate-50/50 p-6 sm:p-7 shadow-[0_14px_34px_-16px_rgba(15,23,42,0.14)] transition-all relative overflow-hidden flex flex-col justify-between`}
         >
-          {/* Subtle Ambient Glow */}
-          <div className="absolute top-0 right-0 w-72 h-72 bg-blue-500/5 rounded-full blur-3xl pointer-events-none"></div>
- 
-          {/* Card Top Title & Quick Legend */}
-          <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6">
+          <div className="pointer-events-none absolute -top-12 -right-12 w-72 h-72 bg-blue-400/10 rounded-full blur-3xl" />
+
+          {/* Card Top Title & Quick KPI Pills */}
+          <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
             <div>
-              <span className="text-xs font-bold text-slate-400 tracking-wider uppercase block">
+              <span className="text-[10.5px] font-bold text-slate-400 tracking-wider uppercase block">
                 Verification Request Telemetry
               </span>
-              <span className="text-base font-extrabold text-slate-800 tracking-tight">
+              <span className="text-base font-extrabold text-slate-900 tracking-tight">
                 Contributor Metrics Comparison
               </span>
             </div>
- 
-            {/* Quick KPI Pills */}
+
             <div className="flex flex-wrap items-center gap-2">
               <span className="px-2.5 py-1 rounded-xl bg-blue-50 text-blue-700 font-extrabold text-[11px] border border-blue-200">
                 Total: <strong className="font-mono">{totalCount}</strong>
@@ -800,182 +782,101 @@ export function ContributorBarChart({
               </span>
             </div>
           </div>
- 
-          {/* Bar Chart Area */}
-          <div className="relative h-64 sm:h-72 flex flex-col justify-between pt-4">
-            {/* Grid lines */}
-            <div className="absolute inset-x-0 bottom-12 top-4 flex flex-col justify-between pointer-events-none">
-              <div className="border-b border-slate-100 w-full h-0"></div>
-              <div className="border-b border-slate-100 w-full h-0"></div>
-              <div className="border-b border-slate-100 w-full h-0"></div>
-              <div className="border-b border-slate-100 w-full h-0"></div>
-              <div className="border-b border-slate-200 w-full h-0"></div>
-            </div>
- 
-            {/* Y-Axis & Bars */}
-            <div className="flex-1 flex items-stretch">
-              {/* Y Axis Labels */}
-              <div className="w-8 flex flex-col justify-between text-[10px] text-slate-400 font-mono font-bold pr-2 pb-12">
-                <span>{yTicks[0]}</span>
-                <span>{yTicks[1]}</span>
-                <span>{yTicks[2]}</span>
-                <span>{yTicks[3]}</span>
-                <span>0</span>
-              </div>
- 
-              {/* Columns Area */}
-              <div className="flex-1 flex justify-around items-end pb-12 gap-2 sm:gap-4">
-                {chartItems.map((item, idx) => {
-                  const heightPct = Math.max(
-                    (item.numericVal / chartMax) * 100,
-                    item.numericVal > 0 ? 8 : 4
-                  )
-                  const Icon = item.meta.icon
-                  const isTotal = item.columnName.toLowerCase().includes('total')
-                  const isContributor = item.columnName.toLowerCase().includes('contributor')
-                  const shareOfTotal =
-                    !isTotal && !isContributor && totalCount > 0
-                      ? ((item.numericVal / totalCount) * 100).toFixed(1)
-                      : null
- 
-                  return (
-                    <div
-                      key={item.columnName || idx}
-                      className="flex-1 flex flex-col items-center gap-2 group max-w-[85px] sm:max-w-[100px] relative select-none"
-                    >
-                      {/* Metric value on top of bar */}
-                      <span className="text-xs sm:text-sm font-extrabold text-slate-700 font-mono tracking-tight transition-transform group-hover:scale-110 group-hover:text-slate-900">
-                        {item.numericVal}
-                      </span>
- 
-                      {/* Bar Container */}
-                      <div className="w-full flex items-end justify-center h-40 sm:h-44 relative">
-                        {/* Interactive Tooltip on Hover */}
-                        <div className="absolute -top-14 left-1/2 -translate-x-1/2 hidden group-hover:flex flex-col items-center px-3 py-1.5 bg-slate-900 text-white text-[10px] rounded-xl font-mono z-30 whitespace-nowrap shadow-xl border border-slate-700 pointer-events-none transition-all">
-                          <span className="font-bold text-slate-100">{item.meta.title}</span>
-                          <span className="text-emerald-400 font-extrabold text-xs">
-                            {item.numericVal}{' '}
-                            {isContributor ? 'contributors' : 'requests'}
-                          </span>
-                          {shareOfTotal && (
-                            <span className="text-[9px] text-slate-300">
-                              {shareOfTotal}% of total requests
-                            </span>
-                          )}
-                        </div>
- 
-                        {/* Styled Bar */}
-                        <div
-                          style={{ height: `${heightPct}%` }}
-                          className={`w-full max-w-[36px] sm:max-w-[48px] bg-gradient-to-t ${item.meta.gradient} rounded-t-xl sm:rounded-t-2xl transition-all duration-500 ease-out group-hover:scale-105 group-hover:brightness-110 shadow-xs relative`}
-                        >
-                          {/* Inner gloss highlight */}
-                          <div className="absolute inset-x-1.5 top-1 h-1 bg-white/35 rounded-full pointer-events-none" />
-                        </div>
-                      </div>
- 
-                      {/* Bottom Icon & Label */}
-                      <div className="flex flex-col items-center gap-1 w-full mt-1">
-                        <div
-                          className={`p-1.5 rounded-lg ${item.meta.iconBg} transition-transform group-hover:scale-110`}
-                        >
-                          <Icon className="w-3.5 h-3.5" />
-                        </div>
-                        <span className="text-[10px] sm:text-[11px] font-bold text-slate-600 text-center leading-tight line-clamp-2 max-w-full">
-                          {item.meta.shortLabel}
-                        </span>
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
-            </div>
+
+          <div className="h-72 relative z-10">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={chartItems} margin={{ top: 12, right: 14, left: -10, bottom: 4 }} barCategoryGap="26%">
+                <defs>
+                  {chartItems.map((item) => (
+                    <linearGradient key={item.gradId} id={item.gradId} x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor={item.meta.gradStart} />
+                      <stop offset="100%" stopColor={item.meta.gradEnd} />
+                    </linearGradient>
+                  ))}
+                </defs>
+                <CartesianGrid stroke="#e2e8f0" strokeDasharray="3 4" vertical={false} />
+                <XAxis
+                  dataKey="shortLabel"
+                  axisLine={false}
+                  tickLine={false}
+                  tickMargin={10}
+                  tick={{ fontSize: 11, fill: '#475569', fontWeight: 700 }}
+                />
+                <YAxis
+                  axisLine={false}
+                  tickLine={false}
+                  allowDecimals={false}
+                  tick={{ fontSize: 10.5, fill: '#64748b', fontWeight: 600 }}
+                />
+                <Tooltip
+                  cursor={{ fill: 'rgba(15, 23, 42, 0.04)', radius: 8 }}
+                  content={<GlossyTooltip valueSuffix=" items" />}
+                />
+                <Bar dataKey="numericVal" name="Count" radius={[10, 10, 0, 0]} maxBarSize={52}>
+                  {chartItems.map((item) => (
+                    <Cell key={item.columnName} fill={`url(#${item.gradId})`} />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
           </div>
         </div>
- 
-        {/* 2. Status Distribution Donut Chart Card (in Split View mode) */}
+
+        {/* 2. Status Distribution Glossy Donut Card (in Split View mode) */}
         {viewMode === 'split' && (
-          <div className="lg:col-span-5 bg-white border border-slate-100 rounded-3xl p-6 sm:p-7 shadow-sm hover:shadow-md transition-all relative overflow-hidden flex flex-col justify-between">
-            {/* Ambient Glow */}
-            <div className="absolute top-0 right-0 w-64 h-64 bg-emerald-500/5 rounded-full blur-3xl pointer-events-none"></div>
- 
-            {/* Top Title */}
-            <div className="relative z-10 flex justify-between items-center mb-6">
+          <div className="lg:col-span-5 rounded-3xl border border-slate-200/80 bg-gradient-to-b from-white to-slate-50/50 p-6 sm:p-7 shadow-[0_14px_34px_-16px_rgba(15,23,42,0.14)] transition-all relative overflow-hidden flex flex-col justify-between">
+            <div className="pointer-events-none absolute -top-12 -right-12 w-64 h-64 bg-emerald-400/10 rounded-full blur-3xl" />
+
+            <div className="relative z-10 flex justify-between items-center mb-4">
               <div>
-                <span className="text-xs font-bold text-slate-400 tracking-wider uppercase block">
+                <span className="text-[10.5px] font-bold text-slate-400 tracking-wider uppercase block">
                   Status Compliance
                 </span>
-                <span className="text-base font-extrabold text-slate-800 tracking-tight">
+                <span className="text-base font-extrabold text-slate-900 tracking-tight">
                   Request Breakdown
                 </span>
               </div>
-              <span className="text-[9px] font-bold text-emerald-600 bg-emerald-50 px-2.5 py-1 rounded-full uppercase tracking-wider border border-emerald-200">
+              <span className="text-[10px] font-extrabold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full uppercase tracking-wider border border-emerald-200">
                 Resolution Ratio
               </span>
             </div>
- 
-            {/* Donut Chart & Center Stat */}
-            <div className="flex flex-col sm:flex-row items-center justify-around gap-6 my-auto py-2">
-              <div className="relative w-44 h-44 flex items-center justify-center shrink-0">
-                <svg className="w-full h-full" viewBox="0 0 100 100">
-                  {/* Background Track */}
-                  <circle
-                    cx="50"
-                    cy="50"
-                    r="38"
-                    fill="transparent"
-                    stroke="#F1F5F9"
-                    strokeWidth="12"
-                  />
-                  {/* Completed segment (Emerald) */}
-                  {completedCount > 0 && (
-                    <circle
-                      cx="50"
-                      cy="50"
-                      r="38"
-                      fill="transparent"
-                      stroke="#10B981"
-                      strokeWidth="12"
-                      strokeDasharray={C}
-                      strokeDashoffset={completedOffset}
-                      transform={`rotate(${completedRotation} 50 50)`}
-                      className="transition-all duration-700 ease-out"
-                    />
-                  )}
-                  {/* In Progress segment (Pink) */}
-                  {inProgressCount > 0 && (
-                    <circle
-                      cx="50"
-                      cy="50"
-                      r="38"
-                      fill="transparent"
-                      stroke="#EC4899"
-                      strokeWidth="12"
-                      strokeDasharray={C}
-                      strokeDashoffset={inProgressOffset}
-                      transform={`rotate(${inProgressRotation} 50 50)`}
-                      className="transition-all duration-700 ease-out"
-                    />
-                  )}
-                  {/* Pending segment (Amber) */}
-                  {pendingCount > 0 && (
-                    <circle
-                      cx="50"
-                      cy="50"
-                      r="38"
-                      fill="transparent"
-                      stroke="#F59E0B"
-                      strokeWidth="12"
-                      strokeDasharray={C}
-                      strokeDashoffset={pendingOffset}
-                      transform={`rotate(${pendingRotation} 50 50)`}
-                      className="transition-all duration-700 ease-out"
-                    />
-                  )}
-                </svg>
- 
-                {/* Center Stat */}
-                <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+
+            <div className="relative z-10 flex flex-col sm:flex-row items-center justify-around gap-5 my-auto py-2">
+              <div className="relative w-48 h-48 flex items-center justify-center shrink-0">
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <defs>
+                      <linearGradient id="contribDonutCompleted" x1="0" y1="0" x2="1" y2="1">
+                        <stop offset="0%" stopColor="#34d399" />
+                        <stop offset="100%" stopColor="#059669" />
+                      </linearGradient>
+                      <linearGradient id="contribDonutProgress" x1="0" y1="0" x2="1" y2="1">
+                        <stop offset="0%" stopColor="#f472b6" />
+                        <stop offset="100%" stopColor="#db2777" />
+                      </linearGradient>
+                      <linearGradient id="contribDonutPending" x1="0" y1="0" x2="1" y2="1">
+                        <stop offset="0%" stopColor="#fbbf24" />
+                        <stop offset="100%" stopColor="#d97706" />
+                      </linearGradient>
+                    </defs>
+                    <Pie
+                      data={hasDonutData ? donutSlices : [{ name: 'No Data', value: 1, fill: '#e2e8f0', dotColor: '#cbd5e1' }]}
+                      dataKey="value"
+                      nameKey="name"
+                      innerRadius={56}
+                      outerRadius={82}
+                      paddingAngle={hasDonutData ? 4 : 0}
+                      stroke="#ffffff"
+                      strokeWidth={3}
+                    >
+                      {(hasDonutData ? donutSlices : [{ name: 'No Data', value: 1, fill: '#e2e8f0', dotColor: '#cbd5e1' }]).map((slice) => (
+                        <Cell key={slice.name} fill={slice.fill} />
+                      ))}
+                    </Pie>
+                    {hasDonutData && <Tooltip content={<GlossyTooltip valueSuffix=" cases" />} />}
+                  </PieChart>
+                </ResponsiveContainer>
+                <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
                   <span className="text-2xl font-black text-slate-900 font-mono tracking-tight">
                     {completionRate}%
                   </span>
@@ -984,12 +885,11 @@ export function ContributorBarChart({
                   </span>
                 </div>
               </div>
- 
-              {/* Status Breakdown Legend Rows */}
-              <div className="flex flex-col gap-2.5 w-full max-w-[220px]">
-                <div className="bg-slate-50/80 hover:bg-slate-50 rounded-xl p-2.5 flex justify-between items-center text-xs font-bold text-slate-700 transition-colors">
+
+              <div className="flex flex-col gap-2 w-full max-w-[220px]">
+                <div className="rounded-2xl border border-slate-200/80 bg-white p-2.5 flex justify-between items-center text-xs font-bold text-slate-700 shadow-2xs">
                   <div className="flex items-center gap-2">
-                    <span className="w-2.5 h-2.5 rounded-full bg-[#10B981]"></span>
+                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
                     <span>Completed</span>
                   </div>
                   <div className="flex items-center gap-1.5 font-mono">
@@ -997,10 +897,10 @@ export function ContributorBarChart({
                     <span className="text-[10px] text-slate-400">({Math.round(completedPct)}%)</span>
                   </div>
                 </div>
- 
-                <div className="bg-slate-50/80 hover:bg-slate-50 rounded-xl p-2.5 flex justify-between items-center text-xs font-bold text-slate-700 transition-colors">
+
+                <div className="rounded-2xl border border-slate-200/80 bg-white p-2.5 flex justify-between items-center text-xs font-bold text-slate-700 shadow-2xs">
                   <div className="flex items-center gap-2">
-                    <span className="w-2.5 h-2.5 rounded-full bg-[#EC4899]"></span>
+                    <span className="w-2.5 h-2.5 rounded-full bg-pink-500" />
                     <span>In Progress</span>
                   </div>
                   <div className="flex items-center gap-1.5 font-mono">
@@ -1008,10 +908,10 @@ export function ContributorBarChart({
                     <span className="text-[10px] text-slate-400">({Math.round(inProgressPct)}%)</span>
                   </div>
                 </div>
- 
-                <div className="bg-slate-50/80 hover:bg-slate-50 rounded-xl p-2.5 flex justify-between items-center text-xs font-bold text-slate-700 transition-colors">
+
+                <div className="rounded-2xl border border-slate-200/80 bg-white p-2.5 flex justify-between items-center text-xs font-bold text-slate-700 shadow-2xs">
                   <div className="flex items-center gap-2">
-                    <span className="w-2.5 h-2.5 rounded-full bg-[#F59E0B]"></span>
+                    <span className="w-2.5 h-2.5 rounded-full bg-amber-500" />
                     <span>Pending</span>
                   </div>
                   <div className="flex items-center gap-1.5 font-mono">
@@ -1019,20 +919,19 @@ export function ContributorBarChart({
                     <span className="text-[10px] text-slate-400">({Math.round(pendingPct)}%)</span>
                   </div>
                 </div>
- 
-                <div className="bg-blue-50/60 rounded-xl p-2.5 flex justify-between items-center text-xs font-bold text-blue-900">
+
+                <div className="rounded-2xl border border-blue-200/70 bg-gradient-to-r from-blue-50 to-indigo-50/60 p-2.5 flex justify-between items-center text-xs font-bold text-blue-900">
                   <div className="flex items-center gap-2">
-                    <span className="w-2.5 h-2.5 rounded-full bg-[#3B82F6]"></span>
+                    <span className="w-2.5 h-2.5 rounded-full bg-blue-500" />
                     <span>Total Volume</span>
                   </div>
                   <span className="font-extrabold font-mono">{totalCount} cases</span>
                 </div>
               </div>
             </div>
- 
-            {/* Bottom Contributor count footnote if present */}
+
             {contributorCountItem && (
-              <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500 font-medium">
+              <div className="pt-3 mt-2 border-t border-slate-200/70 flex items-center justify-between text-[11px] text-slate-500 font-medium relative z-10">
                 <span className="flex items-center gap-1.5">
                   <Folder className="w-3.5 h-3.5 text-indigo-500" />
                   Assigned Contributors
@@ -1048,9 +947,7 @@ export function ContributorBarChart({
     </div>
   )
 }
- 
+
 export const ContributorDashboardCharts = ContributorBarChart
- 
- 
 
 export default DashboardCharts

@@ -23,10 +23,6 @@ type OrgType = {
   OrganizationName: string;
 };
 
-const API_HEADERS = {
-  "APIKEY": "Securitas@#!1234",
-  "Content-Type": "application/json",
-};
 
 const PAGE_SIZE = 8;
 

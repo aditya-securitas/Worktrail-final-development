@@ -1,20 +1,14 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect } from "react";
 import {
   UserPlus,
   Users,
   Search,
   CheckCircle2,
   AlertCircle,
-  Building2,
-  Lock,
-  Mail,
   User,
   MapPin,
-  FileText,
   ShieldCheck,
   RefreshCw,
-  X,
-  ChevronDown,
   Check,
   Briefcase
 } from "lucide-react";
@@ -53,7 +47,7 @@ const UserMaster: React.FC = () => {
     password: "",
     activestatus: "1",
     Usertype: "",
-    organizationName: "",
+    orgMasterId: "",
     firstName: "",
     lastName: "",
     companyName: "",
@@ -67,15 +61,12 @@ const UserMaster: React.FC = () => {
   });
 
   const [isSubmitted, setIsSubmitted] = useState(false);
+  const [registerLoading, setRegisterLoading] = useState(false);
+  const [registerError, setRegisterError] = useState<string | null>(null);
+  const [registerMessage, setRegisterMessage] = useState<string>("");
   const [organizations, setOrganizations] = useState<OrgType[]>([]);
   const [orgLoading, setOrgLoading] = useState(false);
   const [orgError, setOrgError] = useState<string | null>(null);
-
-  const [orgSearch, setOrgSearch] = useState("");
-  const [orgDropdownOpen, setOrgDropdownOpen] = useState(false);
-  const [highlightedIdx, setHighlightedIdx] = useState<number>(-1);
-  const orgInputRef = useRef<HTMLInputElement>(null);
-  const orgDropdownRef = useRef<HTMLDivElement>(null);
 
   // States for Contributor Management table
   const [adminData, setAdminData] = useState<AdminDataRow[]>([]);
@@ -96,10 +87,6 @@ const UserMaster: React.FC = () => {
   const [updateLoading, setUpdateLoading] = useState(false);
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [updateSuccess, setUpdateSuccess] = useState<string | null>(null);
-
-  const filteredOrganizations = organizations.filter((org) =>
-    org.OrganizationName?.toLowerCase().includes(orgSearch.toLowerCase())
-  );
 
   const fetchOrgs = async () => {
     setOrgLoading(true);
@@ -164,50 +151,17 @@ const UserMaster: React.FC = () => {
     }
   }, [activeSection]);
 
-  // Autocomplete handlers
-  const handleOrgInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    setOrgSearch(e.target.value);
+  const handleCompanySelect = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    const selectedId = e.target.value;
+    const selectedOrg = organizations.find(
+      (org) => String(org.OrganizationID) === selectedId
+    );
     setForm((prev) => ({
       ...prev,
-      organizationName: e.target.value,
+      orgMasterId: selectedId,
+      companyName: selectedOrg?.OrganizationName || "",
     }));
-    setOrgDropdownOpen(true);
-    setHighlightedIdx(-1);
-  };
-
-  const handleOrgSelect = (name: string) => {
-    setForm((prev) => ({
-      ...prev,
-      organizationName: name,
-    }));
-    setOrgSearch(name);
-    setOrgDropdownOpen(false);
-    setHighlightedIdx(-1);
-  };
-
-  const handleOrgInputFocus = () => setOrgDropdownOpen(true);
-
-  const handleOrgInputBlur = () => {
-    setTimeout(() => setOrgDropdownOpen(false), 200);
-  };
-
-  const handleOrgInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (!orgDropdownOpen || filteredOrganizations.length === 0) return;
-
-    if (e.key === "ArrowDown") {
-      e.preventDefault();
-      setHighlightedIdx((prev) =>
-        prev < filteredOrganizations.length - 1 ? prev + 1 : 0
-      );
-    } else if (e.key === "ArrowUp") {
-      e.preventDefault();
-      setHighlightedIdx((prev) =>
-        prev > 0 ? prev - 1 : filteredOrganizations.length - 1
-      );
-    } else if (e.key === "Enter" && highlightedIdx >= 0) {
-      e.preventDefault();
-      handleOrgSelect(filteredOrganizations[highlightedIdx].OrganizationName);
-    }
+    setRegisterError(null);
   };
 
   const handleChange = (
@@ -215,27 +169,89 @@ const UserMaster: React.FC = () => {
   ) => {
     const { name, value } = e.target;
     setForm((prev) => ({ ...prev, [name]: value }));
-    if (name === "organizationName") {
-      setOrgSearch(value);
-    }
+    setRegisterError(null);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setForm((prev) => ({ ...prev, activestatus: "1" }));
-    setIsSubmitted(true);
+    setRegisterError(null);
+
+    const parsedOrgMasterId = Number(form.orgMasterId);
+    if (
+      !form.orgMasterId ||
+      !Number.isInteger(parsedOrgMasterId) ||
+      parsedOrgMasterId <= 0 ||
+      !form.companyName.trim()
+    ) {
+      setRegisterError("Please select a valid Company / Organization.");
+      return;
+    }
+
+    const userMasterId =
+      form.Usertype === "ContributorAdmin"
+        ? 2
+        : form.Usertype === "ContributorUser"
+        ? 3
+        : null;
+
+    if (!userMasterId) {
+      setRegisterError("Please select a valid User Type.");
+      return;
+    }
+
+    setRegisterLoading(true);
+    try {
+      const payload = {
+        username: form.username.trim(),
+        password: form.password,
+        UserType: form.Usertype,
+        Usertype: form.Usertype,
+        EmailID: form.email.trim(),
+        FirstName: form.firstName.trim(),
+        LastName: form.lastName.trim(),
+        CompanyName: form.companyName.trim(),
+        CompanyCode: form.companyCode.trim(),
+        GSTNumber: form.gstNumber.trim(),
+        Address: form.address.trim(),
+        City: form.city.trim(),
+        State: form.state.trim(),
+        Country: form.country.trim(),
+        ZIPcode: form.zipCode.trim(),
+        OrgMasterID: parsedOrgMasterId,
+        UserMasterID: userMasterId,
+      };
+
+      const res = await axios.post(API_ENDPOINTS.auth.register, payload, {
+        headers: getAPI_HEADER(),
+      });
+      setRegisterMessage(
+        res.data?.message ||
+          `The contributor account for ${form.username.trim()} has been registered successfully.`
+      );
+      setIsSubmitted(true);
+    } catch (err: any) {
+      setRegisterError(
+        err?.response?.data?.message ||
+          err?.message ||
+          "Error during registration. Please try again."
+      );
+    } finally {
+      setRegisterLoading(false);
+    }
   };
 
   const handleTabSwitch = (section: "add" | "manage") => {
     setActiveSection(section);
     setIsSubmitted(false);
+    setRegisterError(null);
+    setRegisterMessage("");
     setForm({
       username: "",
       email: "",
       password: "",
       activestatus: "1",
       Usertype: "",
-      organizationName: "",
+      orgMasterId: "",
       firstName: "",
       lastName: "",
       companyName: "",
@@ -247,7 +263,6 @@ const UserMaster: React.FC = () => {
       country: "",
       zipCode: "",
     });
-    setOrgSearch("");
     setUpdateError(null);
     setUpdateSuccess(null);
   };
@@ -405,7 +420,11 @@ const UserMaster: React.FC = () => {
               </div>
               <h3 className="text-lg font-bold text-slate-900">User Registered Successfully!</h3>
               <p className="text-xs text-slate-600">
-                The contributor account for <strong className="text-slate-900">{form.username}</strong> has been registered with active credentials.
+                {registerMessage || (
+                  <>
+                    The contributor account for <strong className="text-slate-900">{form.username}</strong> has been registered.
+                  </>
+                )}
               </p>
               <button
                 type="button"
@@ -417,6 +436,13 @@ const UserMaster: React.FC = () => {
             </div>
           ) : (
             <form autoComplete="off" onSubmit={handleSubmit} className="space-y-8">
+              {registerError && (
+                <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs sm:text-sm flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 text-rose-500 shrink-0" />
+                  <span>{registerError}</span>
+                </div>
+              )}
+
               {/* Profile Details Section */}
               <div className="space-y-4">
                 <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 flex items-center gap-2 pb-2 border-b border-slate-100">
@@ -540,21 +566,39 @@ const UserMaster: React.FC = () => {
                 </h3>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-                  {/* Company Name */}
+                  {/* Company Name (Organization Dropdown) */}
                   <div>
                     <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-2" htmlFor="companyName">
                       Company Name <span className="text-rose-500">*</span>
                     </label>
-                    <input
-                      type="text"
+                    <select
                       id="companyName"
-                      name="companyName"
-                      value={form.companyName}
-                      onChange={handleChange}
-                      placeholder="Enter company name"
-                      className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 placeholder-slate-400 outline-none focus:border-[#0680A6] focus:bg-white focus:ring-4 focus:ring-[#0680A6]/10 transition-all"
+                      name="orgMasterId"
+                      value={form.orgMasterId}
+                      onChange={handleCompanySelect}
+                      className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 outline-none focus:border-[#0680A6] focus:bg-white focus:ring-4 focus:ring-[#0680A6]/10 transition-all cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                       required
-                    />
+                      disabled={orgLoading || orgError !== null}
+                    >
+                      <option value="">
+                        {orgLoading
+                          ? "Loading organizations..."
+                          : orgError
+                          ? "Failed to load organizations"
+                          : "— Select Company / Organization —"}
+                      </option>
+                      {organizations.map((org) => (
+                        <option key={org.OrganizationID} value={String(org.OrganizationID)}>
+                          {org.OrganizationName}
+                        </option>
+                      ))}
+                    </select>
+                    {orgError && (
+                      <p className="mt-1.5 text-xs text-rose-600 flex items-center gap-1">
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                        <span>{orgError}</span>
+                      </p>
+                    )}
                   </div>
 
                   {/* Company Code */}
@@ -589,62 +633,6 @@ const UserMaster: React.FC = () => {
                       className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 placeholder-slate-400 outline-none focus:border-[#0680A6] focus:bg-white focus:ring-4 focus:ring-[#0680A6]/10 transition-all font-mono"
                       required
                     />
-                  </div>
-
-                  {/* Organization Autocomplete */}
-                  <div className="lg:col-span-3">
-                    <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 mb-2" htmlFor="organizationName">
-                      Organization Master Link <span className="text-rose-500">*</span>
-                    </label>
-                    <div className="relative">
-                      <input
-                        type="text"
-                        id="organizationName"
-                        name="organizationName"
-                        value={orgSearch}
-                        autoComplete="off"
-                        ref={orgInputRef}
-                        placeholder={
-                          orgLoading
-                            ? "Loading organizations..."
-                            : orgError
-                            ? "Failed to load organizations"
-                            : "Search or select Organization..."
-                        }
-                        onChange={handleOrgInputChange}
-                        onFocus={handleOrgInputFocus}
-                        onBlur={handleOrgInputBlur}
-                        onKeyDown={handleOrgInputKeyDown}
-                        className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 placeholder-slate-400 outline-none focus:border-[#0680A6] focus:bg-white focus:ring-4 focus:ring-[#0680A6]/10 transition-all"
-                        required
-                        disabled={orgLoading || orgError !== null}
-                      />
-
-                      {orgDropdownOpen && !orgLoading && !orgError && filteredOrganizations.length > 0 && (
-                        <div
-                          ref={orgDropdownRef}
-                          onMouseDown={(e) => e.preventDefault()}
-                          className="absolute z-50 top-full left-0 right-0 mt-2 bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden max-h-56 overflow-y-auto sidebar-scroll p-1 divide-y divide-slate-50 animate-in fade-in slide-in-from-top-2 duration-150"
-                        >
-                          {filteredOrganizations.map((org, idx) => (
-                            <button
-                              key={org.OrganizationID}
-                              type="button"
-                              onClick={() => handleOrgSelect(org.OrganizationName)}
-                              onMouseEnter={() => setHighlightedIdx(idx)}
-                              className={`w-full text-left px-4 py-2.5 rounded-xl text-xs sm:text-sm transition-colors cursor-pointer flex items-center justify-between ${
-                                highlightedIdx === idx
-                                  ? "bg-slate-100 text-[#0680A6] font-bold"
-                                  : "text-slate-700 hover:bg-slate-50"
-                              }`}
-                            >
-                              <span>{org.OrganizationName}</span>
-                              <span className="text-[10px] text-slate-400 font-mono">ID: {org.OrganizationID}</span>
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
                   </div>
                 </div>
               </div>
@@ -756,10 +744,20 @@ const UserMaster: React.FC = () => {
 
                 <button
                   type="submit"
+                  disabled={registerLoading}
                   className={primaryBtnClass}
                 >
-                  <Check className="w-4 h-4" />
-                  <span>Register Contributor</span>
+                  {registerLoading ? (
+                    <>
+                      <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin"></span>
+                      <span>Registering...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Check className="w-4 h-4" />
+                      <span>Register Contributor</span>
+                    </>
+                  )}
                 </button>
               </div>
             </form>

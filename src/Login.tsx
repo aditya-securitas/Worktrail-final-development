@@ -16,7 +16,7 @@ import {
   Clock
 } from 'lucide-react'
 import securitasLogo from './assets/Img/logo_b.png'
-import { checkClientHasRequests } from './client-utils'
+import { isInternalClientRole } from './auth-context'
 
 type LoginProps = {
   onRegister?: () => void
@@ -64,18 +64,16 @@ function Login({ onRegister }: LoginProps) {
   }, [isOtpStep, resendCountdown])
 
   const handlePostLoginNavigation = (currentUser: any) => {
-    const userType = (currentUser?.Usertype || '').toLowerCase().replace(/\s+/g, '')
+    const userType = (currentUser?.Usertype || '').toLowerCase().trim().replace(/[\s_-]+/g, '')
     // Navigate based on usertype
-    if (userType === 'superadmin') {
+    if (isInternalClientRole(userType)) {
+      navigate('/InternalCandidateVerification', { replace: true })
+    } else if (userType === 'superadmin') {
       navigate('/AdminDashboard', { replace: true })
+    } else if (userType === 'management') {
+      navigate('/ManagementDashboard', { replace: true })
     } else if (userType === 'client') {
-      // You may want to customize for client, but keeping logic as before
-      const hasRequests = checkClientHasRequests(currentUser, emailId)
-      if (hasRequests) {
-        navigate('/CandidateVerification', { replace: true })
-      } else {
-        navigate('/CandidateVerification', { replace: true })
-      }
+      navigate('/CandidateVerification', { replace: true })
     } else if (userType === 'contributoradmin' || userType === 'contributoruser') {
       navigate('/ContributorDashboard', { replace: true })
     } else {

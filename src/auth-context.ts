@@ -3,20 +3,72 @@ import { createContext } from 'react'
 export type AuthUser = {
   id?: number
   username?: string
+  FirstName?: string
+  LastName?: string
   CompanyName?: string
   CompanyCode?: string
+  GSTNumber?: string
+  Address?: string
+  City?: string
+  State?: string
+  Country?: string
+  ZIPcode?: string
+  hasPassword?: boolean
   password?: string
   created_at?: string
   activestatus: string
   EmailID: string
-  Usertype: 'Superadmin' | 'Admin' | 'Fascilator' | 'Contributor' | 'Client' | 'ContributorAdmin' | 'ContributorUser' | string
+  Usertype: 'Superadmin' | 'Management' | 'Admin' | 'Fascilator' | 'Contributor' | 'Client' | 'ContributorAdmin' | 'ContributorUser' | 'InternalClient' | 'InternetClient' | string
   UserMasterID?: number
   OrgMasterID?: number
 }
 
+export const PROFILE_COMPLETION_FIELDS = [
+  'FirstName',
+  'LastName',
+  'EmailID',
+  'password',
+  'CompanyName',
+  'CompanyCode',
+  'GSTNumber',
+  'Address',
+  'City',
+  'State',
+  'Country',
+  'ZIPcode',
+] as const
+
+export function getProfileCompletion(profile: Record<string, any> | null | undefined): {
+  percentage: number
+  completed: number
+  total: number
+} {
+  const total = PROFILE_COMPLETION_FIELDS.length
+  if (!profile) return { percentage: 0, completed: 0, total }
+
+  let completed = 0
+  for (const key of PROFILE_COMPLETION_FIELDS) {
+    if (key === 'password') {
+      if (profile.hasPassword === true || String(profile.password ?? '').trim().length > 0) {
+        completed += 1
+      }
+      continue
+    }
+    if (String(profile[key] ?? '').trim().length > 0) {
+      completed += 1
+    }
+  }
+
+  return {
+    percentage: Math.round((completed / total) * 100),
+    completed,
+    total,
+  }
+}
+
 export type MenuRoute = {
   Sno?: number
-  Usertype?: 'Superadmin' | 'Admin' | 'Fascilator' | 'Contributor' | 'Client' | 'ContributorAdmin' | 'ContributorUser' | string
+  Usertype?: 'Superadmin' | 'Management' | 'Admin' | 'Fascilator' | 'Contributor' | 'Client' | 'ContributorAdmin' | 'ContributorUser' | 'InternalClient' | 'InternetClient' | string
   Route: string
   components: string
   children?: MenuRoute[]
@@ -57,16 +109,23 @@ export function parseJwtPayload(token: string | null | undefined): Record<string
 // Superadmin menu
 export const SUPERADMIN_MENU: MenuRoute[] = [
   { Sno: 1, Usertype: 'Superadmin', Route: '/AdminDashboard', components: 'AdminDashboard.tsx' },
+  { Sno: 1, Usertype: 'Superadmin', Route: '/ManagementDashboard', components: 'ManagementDashboard.tsx' },
   { Sno: 2, Usertype: 'Superadmin', Route: '/ServiceRequest', components: 'ServiceRequest.tsx' },
   { Sno: 3, Usertype: 'Superadmin', Route: '/FacilitatorManage', components: 'Facilitatororgmap.tsx' },
   { Sno: 4, Usertype: 'Superadmin', Route: '/UserMaster', components: 'Usermaster.tsx' },
   { Sno: 5, Usertype: 'Superadmin', Route: '/OrgMaster', components: 'OrgMaster.tsx' },
+  { Sno: 5, Usertype: 'Superadmin', Route: '/MasterManage', components: 'MasterManage.tsx' },
   { Sno: 5, Usertype: 'Superadmin', Route: '/Recyclebin', components: 'Recyclebin.tsx' },
   { Sno: 6, Usertype: 'Superadmin', Route: '/Client', components: 'Client.tsx' },
   { Sno: 7, Usertype: 'Superadmin', Route: '/Contributor', components: 'Contributor.tsx' },
   { Sno: 8, Usertype: 'Superadmin', Route: '/Termsandconditions', components: 'TermsandConditions.tsx' },
   { Sno: 9, Usertype: 'Superadmin', Route: '/Privacypolicy', components: 'Privacypolicy.tsx' },
   { Sno: 10, Usertype: 'Superadmin', Route: '/OtherServices', components: 'OtherServices.tsx' },
+]
+
+export const MANAGEMENT_MENU: MenuRoute[] = [
+  { Sno: 1, Usertype: 'Management', Route: '/AdminDashboard', components: 'AdminDashboard.tsx' },
+  { Sno: 2, Usertype: 'Management', Route: '/ManagementDashboard', components: 'ManagementDashboard.tsx' },
 ]
 
 // Admin menu
@@ -85,7 +144,7 @@ export const ADMIN_MENU: MenuRoute[] = [
 // Fascilator menu
 export const FASCILATOR_MENU: MenuRoute[] = [
   { Sno: 1, Usertype: 'Fascilator', Route: '/dashboard', components: 'Dashboard.tsx' },
-  { Sno: 2, Usertype: 'Fascilator', Route: '/ServiceRequest', components: 'ServiceRequest.tsx' },  { Sno: 5, Usertype: 'Fascilator', Route: '/Contributor', components: 'Contributor.tsx' },
+  { Sno: 2, Usertype: 'Fascilator', Route: '/ServiceRequest', components: 'ServiceRequest.tsx' }, { Sno: 5, Usertype: 'Fascilator', Route: '/Contributor', components: 'Contributor.tsx' },
   { Sno: 6, Usertype: 'Fascilator', Route: '/Termsandconditions', components: 'TermsandConditions.tsx' },
   { Sno: 7, Usertype: 'Fascilator', Route: '/Privacypolicy', components: 'Privacypolicy.tsx' },
   { Sno: 8, Usertype: 'Fascilator', Route: '/OtherServices', components: 'OtherServices.tsx' },
@@ -112,7 +171,7 @@ export const CONTRIBUTORADMIN_MENU: MenuRoute[] = [
 ]
 
 export const CONTRIBUTORUSER_MENU: MenuRoute[] = [
-  { Sno: 1, Usertype: 'ContributorUser', Route: '/ContributorDashboard', components: 'ContributorDashboard.tsx'},
+  { Sno: 1, Usertype: 'ContributorUser', Route: '/ContributorDashboard', components: 'ContributorDashboard.tsx' },
   { Sno: 2, Usertype: 'ContributorUser', Route: '/ServiceRequest', components: 'ServiceRequest.tsx' },
   { Sno: 3, Usertype: 'ContributorUser', Route: '/ConUserAddEmployee', components: 'ConUserAddEmployee.tsx' },
   { Sno: 6, Usertype: 'ContributorUser', Route: '/Termsandconditions', components: 'TermsandConditions.tsx' },
@@ -123,24 +182,37 @@ export const CONTRIBUTORUSER_MENU: MenuRoute[] = [
 // Client menu
 export const CLIENT_MENU: MenuRoute[] = [
   { Sno: 1, Usertype: 'Client', Route: '/dashboard', components: 'Dashboard.tsx' },
-  { Sno: 2, Usertype: 'Client', Route: '/CandidateVerification', components: 'CandidateVerificationForm.tsx' },
+  { Sno: 1, Usertype: 'Client', Route: '/CandidateVerification', components: 'CandidateVerificationForm.tsx' },
   { Sno: 2, Usertype: 'Client', Route: '/ClientRequest', components: 'ClientRequest.tsx' },
+  { Sno: 3, Usertype: 'Client', Route: '/PaymentInvoice', components: 'PaymentInvoice.tsx' },
   { Sno: 4, Usertype: 'Client', Route: '/Termsandconditions', components: 'TermsandConditions.tsx' },
   { Sno: 5, Usertype: 'Client', Route: '/Privacypolicy', components: 'Privacypolicy.tsx' },
   { Sno: 6, Usertype: 'Client', Route: '/OtherServices', components: 'OtherServices.tsx' },
+]
+
+export const INTERNAL_CLIENT_MENU: MenuRoute[] = [
+  { Sno: 1, Usertype: 'InternalClient', Route: '/dashboard', components: 'Dashboard.tsx' },
+  { Sno: 1, Usertype: 'InternalClient', Route: '/InternalCandidateVerification', components: 'InternalCandidateVerification.tsx' },
+  { Sno: 2, Usertype: 'InternalClient', Route: '/ClientRequest', components: 'ClientRequest.tsx' },
+  { Sno: 3, Usertype: 'InternalClient', Route: '/PaymentInvoice', components: 'PaymentInvoice.tsx' },
+  { Sno: 4, Usertype: 'InternalClient', Route: '/Termsandconditions', components: 'TermsandConditions.tsx' },
+  { Sno: 5, Usertype: 'InternalClient', Route: '/Privacypolicy', components: 'Privacypolicy.tsx' },
+  { Sno: 6, Usertype: 'InternalClient', Route: '/OtherServices', components: 'OtherServices.tsx' },
 ]
 
 // ==========================================
 // ROLE-BASED ACCESS CONTROL (RBAC) ROUTE PERMISSIONS
 // ==========================================
 export const ROLE_ROUTE_PERMISSIONS: Record<string, string[]> = {
-  '/dashboard': ['Superadmin', 'Admin', 'Fascilator', 'Client', 'Contributor', 'ContributorAdmin', 'ContributorUser'],
-  '/AdminDashboard': ['Superadmin'],
+  '/ManagementDashboard': ['Management'],
+  '/dashboard': ['Superadmin', 'Admin', 'Fascilator', 'Client', 'InternalClient', 'InternetClient', 'Contributor', 'ContributorAdmin', 'ContributorUser', 'Management'],
+  '/AdminDashboard': ['Superadmin', 'Management'],
   '/ContributorDashboard': ['ContributorAdmin', 'ContributorUser', 'Contributor', 'Superadmin'],
   '/CandidateVerification': ['Client', 'Superadmin'],
-  '/ClientRequest': ['Client', 'Superadmin', 'Admin','Fascilator'],
+  '/InternalCandidateVerification': ['InternalClient', 'InternetClient', 'Superadmin'],
+  '/ClientRequest': ['Superadmin', 'Admin', 'Fascilator', 'Client', 'InternalClient', 'InternetClient'],
   '/ServiceRequest': ['Superadmin', 'Admin', 'Fascilator', 'Contributor', 'ContributorAdmin', 'ContributorUser'],
-  '/ServiceRequestReview': ['Admin', 'Superadmin','Fascilator'],
+  '/ServiceRequestReview': ['Admin', 'Superadmin', 'Fascilator', 'Contributor', 'ContributorAdmin', 'ContributorUser'],
   '/AddEmployee': ['Admin', 'Contributor', 'Superadmin'],
   '/ConAdminAddEmployee': ['ContributorAdmin', 'Superadmin'],
   '/ConUserAddEmployee': ['ContributorUser', 'ContributorAdmin', 'Superadmin'],
@@ -151,10 +223,13 @@ export const ROLE_ROUTE_PERMISSIONS: Record<string, string[]> = {
   '/Recyclebin': ['Superadmin'],
   '/Client': ['Superadmin', 'Admin', 'Fascilator'],
   '/Contributor': ['Superadmin', 'Admin', 'Fascilator'],
-  '/Invoice': ['Client', 'Superadmin', 'Admin'],
-  '/Termsandconditions': ['Superadmin', 'Admin', 'Fascilator', 'Contributor', 'ContributorAdmin', 'ContributorUser', 'Client'],
-  '/Privacypolicy': ['Superadmin', 'Admin', 'Fascilator', 'Contributor', 'ContributorAdmin', 'ContributorUser', 'Client'],
-  '/OtherServices': ['Superadmin', 'Admin', 'Fascilator', 'Contributor', 'ContributorAdmin', 'ContributorUser', 'Client']
+  '/Invoice': ['Client', 'InternalClient', 'InternetClient', 'Superadmin', 'Admin'],
+  '/PaymentInvoice': ['Client', 'InternalClient', 'InternetClient'],
+  '/Termsandconditions': ['Superadmin', 'Admin', 'Fascilator', 'Contributor', 'ContributorAdmin', 'ContributorUser', 'Client', 'InternalClient', 'InternetClient'],
+  '/Privacypolicy': ['Superadmin', 'Admin', 'Fascilator', 'Contributor', 'ContributorAdmin', 'ContributorUser', 'Client', 'InternalClient', 'InternetClient'],
+  '/OtherServices': ['Superadmin', 'Admin', 'Fascilator', 'Contributor', 'ContributorAdmin', 'ContributorUser', 'Client', 'InternalClient', 'InternetClient'],
+  '/MasterManage': ['Superadmin'],
+  '/Profile': ['Superadmin', 'Management', 'Admin', 'Fascilator', 'Contributor', 'ContributorAdmin', 'ContributorUser', 'Client', 'InternalClient', 'InternetClient']
 }
 
 /**
@@ -162,6 +237,11 @@ export const ROLE_ROUTE_PERMISSIONS: Record<string, string[]> = {
  */
 export const normalizeUserRole = (usertype?: string): string => {
   return (usertype || '').toLowerCase().trim().replace(/[\s_-]+/g, '')
+}
+
+export const isInternalClientRole = (usertype?: string): boolean => {
+  const role = normalizeUserRole(usertype)
+  return role === 'internalclient' || role === 'internetclient'
 }
 
 /**
@@ -181,10 +261,13 @@ export const normalizePath = (path: string): string => {
 export const getDefaultDashboardRoute = (usertype?: string): string => {
   const norm = normalizeUserRole(usertype)
   if (norm.includes('superadmin')) return '/AdminDashboard'
+  if (norm === 'management') return '/ManagementDashboard'
+  if (isInternalClientRole(norm)) return '/InternalCandidateVerification'
+  if (norm === 'client') return '/CandidateVerification'
   if (norm.includes('contributoradmin') || norm.includes('contributoruser') || norm.includes('contributor')) {
     return '/ContributorDashboard'
   }
-  if (norm.includes('client') || norm.includes('customer')) return '/dashboard'
+  if (norm.includes('customer')) return '/CandidateVerification'
   if (norm === 'admin') return '/dashboard'
   if (norm.includes('fascilator')) return '/dashboard'
   return '/dashboard'
@@ -208,17 +291,22 @@ export const isRouteAllowedForUser = (pathname: string, usertype?: string): bool
     return true
   }
 
+  // Profile route is accessible to every authenticated usertype
+  if (normPath.toLowerCase() === '/profile') {
+    return true
+  }
+
   // Check defined role permissions table
   const allowedRoles = ROLE_ROUTE_PERMISSIONS[normPath]
   if (allowedRoles) {
     return allowedRoles.some((role) => {
       const normAllowed = normalizeUserRole(role)
-      return normRole === normAllowed || normRole.includes(normAllowed)
+      return normRole === normAllowed
     })
   }
 
   // Default fallback: allow if path starts with dashboard or is in user's menu
-  return normPath === '/dashboard' || normPath === '/CandidateVerification'
+  return normPath === '/dashboard'
 }
 
 export type LoginResult = {
@@ -245,6 +333,7 @@ export type AuthContextValue = {
   login: (emailId: string, password: string) => Promise<LoginResult>
   verifyOtp: (emailId: string, otp: string, password?: string) => Promise<AuthUser>
   logout: (dueToInactivity?: boolean) => void
+  updateUser?: (partial: Partial<AuthUser>) => void
 }
 
 export const AuthContext = createContext<AuthContextValue | undefined>(undefined)

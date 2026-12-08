@@ -93,9 +93,7 @@ export default function Invoice() {
         try {
           // Use axios for GET
           const getRes = await axios.get(targetUrl, {
-            headers: {
-              APIKEY: 'Securitas@#!1234',
-            }
+            headers: getAPI_HEADER()
           })
           const getData = getRes.data
           clientEmpList = Array.isArray(getData) ? getData : getData?.data || getData?.candidates || []

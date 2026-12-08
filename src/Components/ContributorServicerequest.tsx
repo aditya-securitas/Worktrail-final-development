@@ -38,8 +38,7 @@ type APIResponse = {
   message: string
 }
 
-const API_URL = 'https://worktrail.ai/api/ContributorServiceRequest'
-const API_KEY = 'Securitas@#!1234'
+
 
 const DROPDOWN_STATUS_OPTIONS = [
   { label: 'All Status', value: '', color: 'bg-slate-400', desc: 'Display all records' },

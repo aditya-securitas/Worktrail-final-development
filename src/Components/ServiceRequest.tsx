@@ -23,8 +23,8 @@ import {
   Ban
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
-import { useNavigate } from 'react-router-dom';
-import { API_ENDPOINTS, getAPI_HEADER } from '../endpoint';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { API_ENDPOINTS, STAGE_URL, getAPI_HEADER } from '../endpoint';
 import axios from 'axios';
 
 // Presuming there is a user/auth context/hook for getting user info including facilitator id and token
@@ -63,8 +63,62 @@ export type EmployeeRecord = {
 type Toast = { text: string; type: 'success' | 'error' | 'info' } | null;
 
 // Define type without "all" for status-only filter use
-type RecordStatusFilter = 'pending' | 'in_progress' | 'completed';
+type RecordStatusFilter = 'pending' | 'in_progress' | 'found_discrepancy' | 'completed';
 type StatusFilter = 'all' | RecordStatusFilter;
+
+const isNullDownloadStatus = (val: string | number | null | undefined) =>
+  val === null || typeof val === 'undefined' || String(val).trim() === '';
+
+const normalizeStatusStr = (val: string | null | undefined) =>
+  (val || '').trim().toLowerCase().replace(/\s+/g, ' ');
+
+const isFoundDiscrepancyRecord = (rec: EmployeeRecord) => {
+  const s = normalizeStatusStr(rec.Status);
+  return s === 'found discrepency' || s === 'found discrepancy';
+};
+
+const isContributorCompletedRecord = (rec: EmployeeRecord) => {
+  const s = normalizeStatusStr(rec.Status);
+  const ds = String(rec.Downloadstatus ?? '').trim();
+  return s === 'downloaded' && ds === '1';
+};
+
+const isFacilitatorPendingRecord = (rec: EmployeeRecord) =>
+  (rec.Status || '').trim().toLowerCase() === 'pending' && isNullDownloadStatus(rec.Downloadstatus);
+
+const isRecordVisible = (
+  rec: EmployeeRecord,
+  isFacilitator: boolean,
+  isContributor: boolean
+) => {
+  if (isContributor) {
+    return true;
+  }
+
+  const statusStr = (rec.Status || '').trim().toLowerCase();
+  const downloadStatusRaw = rec.Downloadstatus;
+  const downloadStatus = typeof downloadStatusRaw === 'undefined' ? '' : String(downloadStatusRaw);
+
+  // REMOVE: Downloaded with Downloadstatus === "0"
+  if (statusStr === 'downloaded' && downloadStatus === '0') {
+    return false;
+  }
+
+  // For Facilitator login, keep Pending records where Status = 'Pending' and Downloadstatus IS NULL
+  if (isFacilitator) {
+    if (statusStr === 'pending' && !isNullDownloadStatus(downloadStatusRaw)) {
+      return false;
+    }
+    return true;
+  }
+
+  // Non-facilitator behavior: hide Pending with Downloadstatus === null or undefined
+  if (statusStr === 'pending' && isNullDownloadStatus(downloadStatusRaw)) {
+    return false;
+  }
+
+  return true;
+};
 
 const ServiceRequest: React.FC = () => {
   const [records, setRecords] = useState<EmployeeRecord[]>([]);
@@ -74,6 +128,8 @@ const ServiceRequest: React.FC = () => {
   const [selectedEmpCode, setSelectedEmpCode] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [toast, setToast] = useState<Toast>(null);
+  const [sendingMailKey, setSendingMailKey] = useState<string | null>(null);
+  const [bulkLoaProgress, setBulkLoaProgress] = useState<{ current: number; total: number } | null>(null);
 
   // Added - to store organization name for API call
   const [organizationName, setOrganizationName] = useState<string | null>(null);
@@ -83,12 +139,25 @@ const ServiceRequest: React.FC = () => {
   const [pageSize, setPageSize] = useState<number>(10);
 
   const navigate = useNavigate();
+  const location = useLocation();
 
   // Use auth context to get facilitatorId, token etc.
   const { user } = useAuth(); // assumes user = { facilitatorId, token, ... }
+  const userTypeNorm = (user?.Usertype || '').toLowerCase().trim().replace(/[\s_-]+/g, '');
+  const isFacilitator = userTypeNorm === 'fascilator' || userTypeNorm === 'facilitator';
+  const isContributor = userTypeNorm.includes('contributor');
 
-  // 1. Get organization name as contributor from /api/OrgsByFacilitator
+  // 1. Get organization name as contributor from user CompanyName (for contributors) or /api/OrgsByFacilitator
   useEffect(() => {
+    if (isContributor) {
+      const companyName = String(user?.CompanyName || '').trim();
+      setOrganizationName(companyName || null);
+      if (!companyName) {
+        setLoading(false);
+      }
+      return;
+    }
+
     const fetchOrganizationName = async () => {
       // Fallback for no user or id
       if (!user || !user.id) {
@@ -122,9 +191,9 @@ const ServiceRequest: React.FC = () => {
     };
 
     fetchOrganizationName();
-    // Only on mount or if facilitator changes
+    // Only on mount or if user changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.id]);
+  }, [user?.id, user?.CompanyName, isContributor]);
 
   // 2. Fetch service records, now pass contributor (organizationName) as param
   useEffect(() => {
@@ -178,35 +247,49 @@ const ServiceRequest: React.FC = () => {
 
   // Identify if employee verification is completed
   function isEmployeeCompleted(emp: EmployeeRecord) {
+    if (isContributor) {
+      return isContributorCompletedRecord(emp);
+    }
     const s = (emp.Status || '').toLowerCase();
     return s.includes('completed') || s.includes('verified') || s.includes('approved');
   }
 
   // Summary Metrics (show only for valid/filtered records!)
   const stats = useMemo(() => {
-    // Use the actual filter below as for filteredRecords
-    const filterLogic = (rec: EmployeeRecord) => {
-      const statusStr = (rec.Status || '').toLowerCase();
-      const downloadStatus = rec.Downloadstatus;
-      if (
-        (statusStr === 'downloaded' && downloadStatus === '0') ||
-        (statusStr === 'pending' && (downloadStatus === null || typeof downloadStatus === 'undefined'))
-      ) {
-        return false;
-      }
-      return true;
-    };
-    const statRecords = records.filter(filterLogic);
+    const statRecords = records.filter((rec) =>
+      isRecordVisible(rec, isFacilitator, isContributor)
+    );
 
     const total = statRecords.length;
     let completed = 0;
     let pending = 0;
     let inProgress = 0;
+    let discrepancy = 0;
 
     statRecords.forEach((r) => {
-      const s = (r.Status || '').toLowerCase();
+      const s = (r.Status || '').trim().toLowerCase();
+      if (isContributor) {
+        if (isContributorCompletedRecord(r)) {
+          completed++;
+        } else if (isFoundDiscrepancyRecord(r)) {
+          pending++;
+          discrepancy++;
+        } else if (s !== 'rejected' && (s.includes('progress') || s.includes('review'))) {
+          inProgress++;
+        }
+        return;
+      }
+
       // Rejected: count as its own group (not included in completed/pending/inProgress, but included in total)
       if (s === 'rejected') {
+        return;
+      }
+      if (isFoundDiscrepancyRecord(r)) {
+        discrepancy++;
+        return;
+      }
+      if (isFacilitator && isFacilitatorPendingRecord(r)) {
+        pending++;
         return;
       }
       if (s.includes('complet') || s.includes('verif') || s.includes('approv')) {
@@ -220,24 +303,17 @@ const ServiceRequest: React.FC = () => {
 
     const uniqueOrders = new Set(statRecords.map((r) => r.OrderID).filter(Boolean)).size;
 
-    return { total, completed, pending, inProgress, uniqueOrders };
-  }, [records]);
+    return { total, completed, pending, inProgress, discrepancy, uniqueOrders };
+  }, [records, isFacilitator, isContributor]);
 
   // Filter records for table and search
   const filteredRecords = useMemo(() => {
     return records.filter((rec) => {
-      const statusStr = (rec.Status || '').toLowerCase();
-      const downloadStatusRaw = rec.Downloadstatus;
-      const downloadStatus = typeof downloadStatusRaw === 'undefined' ? '' : String(downloadStatusRaw);
+      if (!isRecordVisible(rec, isFacilitator, isContributor)) {
+        return false;
+      }
 
-      // REMOVE: Downloaded with Downloadstatus === "0"
-      if (statusStr === 'downloaded' && downloadStatus === '0') {
-        return false;
-      }
-      // REMOVE: Pending with Downloadstatus === null or undefined
-      if (statusStr === 'pending' && (downloadStatusRaw === null || typeof downloadStatusRaw === 'undefined')) {
-        return false;
-      }
+      const statusStr = (rec.Status || '').trim().toLowerCase();
 
       // Order ID filter
       if (orderId && rec.OrderID !== orderId) return false;
@@ -249,15 +325,28 @@ const ServiceRequest: React.FC = () => {
       if (statusFilter !== 'all') {
         // Show "Rejected" rows only in 'all' mode
         if (statusStr === 'rejected') {
-          // This previously compared statusFilter === 'all', which is not valid for RecordStatusFilter - fix by returning false.
           return false;
         }
         if (statusFilter === 'completed') {
-          if (!statusStr.includes('complet') && !statusStr.includes('verif') && !statusStr.includes('approv')) return false;
+          if (isContributor) {
+            if (!isContributorCompletedRecord(rec)) return false;
+          } else if (!statusStr.includes('complet') && !statusStr.includes('verif') && !statusStr.includes('approv')) {
+            return false;
+          }
         } else if (statusFilter === 'in_progress') {
+          if (isContributor && (isContributorCompletedRecord(rec) || isFoundDiscrepancyRecord(rec))) {
+            return false;
+          }
           if (!statusStr.includes('progress') && !statusStr.includes('review')) return false;
+        } else if (statusFilter === 'found_discrepancy') {
+          if (!isFoundDiscrepancyRecord(rec)) return false;
         } else if (statusFilter === 'pending') {
-          if (
+          if (isContributor) {
+            if (!isFoundDiscrepancyRecord(rec)) return false;
+          } else if (isFacilitator) {
+            if (!isFacilitatorPendingRecord(rec)) return false;
+          } else if (
+            isFoundDiscrepancyRecord(rec) ||
             statusStr.includes('complet') ||
             statusStr.includes('verif') ||
             statusStr.includes('approv') ||
@@ -285,7 +374,7 @@ const ServiceRequest: React.FC = () => {
 
       return true;
     });
-  }, [records, orderId, selectedEmpCode, statusFilter, searchQuery]);
+  }, [records, orderId, selectedEmpCode, statusFilter, searchQuery, isFacilitator, isContributor]);
 
   // Paginated records
   const totalPages = Math.ceil(filteredRecords.length / pageSize) || 1;
@@ -333,13 +422,132 @@ const ServiceRequest: React.FC = () => {
   ) => {
     navigate('/ServiceRequestReview', {
       state: {
-        contributor,
+        contributor: contributor || organizationName || user?.CompanyName || null,
         employeeCode,
         clientEmail,
-        record: rec
+        orderId: rec?.OrderID || '',
+        record: rec,
+        returnTo: location.pathname,
       },
     });
   };
+
+  const postClientMail = async (
+    endpointPath: string,
+    empCode: string,
+    ordId: string
+  ) => {
+    const resp = await axios.post(
+      `${STAGE_URL}/${endpointPath}`,
+      {
+        EmployeeCode: empCode,
+        OrderID: ordId,
+      },
+      {
+        headers: getAPI_HEADER(),
+      }
+    );
+    return resp.data;
+  };
+
+  const sendClientMail = async (
+    rec: EmployeeRecord,
+    mailKey: string,
+    endpointPath: string,
+    defaultSuccessMessage: string,
+    defaultErrorMessage: string
+  ) => {
+    const empCode = String(rec.EmployeeCode || '').trim();
+    const ordId = String(rec.OrderID || '').trim();
+    if (!empCode || !ordId) {
+      showToast('EmployeeCode and OrderID are required to send mail.', 'error');
+      return;
+    }
+
+    setSendingMailKey(mailKey);
+    try {
+      const data = await postClientMail(endpointPath, empCode, ordId);
+      showToast(data?.message || defaultSuccessMessage, 'success');
+    } catch (err: any) {
+      showToast(
+        err?.response?.data?.message || err?.message || defaultErrorMessage,
+        'error'
+      );
+    } finally {
+      setSendingMailKey(null);
+    }
+  };
+
+  const handleEmailAllForLoaAndDocs = async () => {
+    if (bulkLoaProgress) return;
+    if (!filteredRecords.length) {
+      showToast('No pending records available to email.', 'info');
+      return;
+    }
+
+    const total = filteredRecords.length;
+    let successCount = 0;
+    let failedCount = 0;
+    let lastError = '';
+
+    setBulkLoaProgress({ current: 0, total });
+    try {
+      for (let i = 0; i < total; i += 1) {
+        const rec = filteredRecords[i];
+        setBulkLoaProgress({ current: i + 1, total });
+
+        const empCode = String(rec.EmployeeCode || '').trim();
+        const ordId = String(rec.OrderID || '').trim();
+        if (!empCode || !ordId) {
+          failedCount += 1;
+          lastError = 'Missing EmployeeCode or OrderID';
+          continue;
+        }
+
+        try {
+          await postClientMail('ClientDocumentsMail', empCode, ordId);
+          successCount += 1;
+        } catch (err: any) {
+          failedCount += 1;
+          lastError = err?.response?.data?.message || err?.message || 'Mail request failed';
+        }
+      }
+
+      if (failedCount === 0) {
+        showToast(`Sent LOA & Docs emails for all ${successCount} pending request(s).`, 'success');
+      } else if (successCount > 0) {
+        showToast(
+          `Sent ${successCount} LOA & Docs email(s); ${failedCount} failed${lastError ? ` (${lastError})` : ''}.`,
+          'info'
+        );
+      } else {
+        showToast(
+          `Failed to send LOA & Docs emails${lastError ? `: ${lastError}` : '.'}`,
+          'error'
+        );
+      }
+    } finally {
+      setBulkLoaProgress(null);
+    }
+  };
+
+  const handleMailForLoaDocs = (rec: EmployeeRecord, rowKey: string) =>
+    sendClientMail(
+      rec,
+      `${rowKey}:loa`,
+      'ClientDocumentsMail',
+      'LOA documents mail sent successfully.',
+      'Failed to send LOA documents mail.'
+    );
+
+  const handleMailForEmployeeCodeMismatch = (rec: EmployeeRecord, rowKey: string) =>
+    sendClientMail(
+      rec,
+      `${rowKey}:empCode`,
+      'ClientEmployeeCodeMail',
+      'Employee Code confirmation email sent successfully.',
+      'Failed to send Employee Code mismatch mail.'
+    );
 
   const handleClearFilters = () => {
     setSearchQuery('');
@@ -520,17 +728,33 @@ const ServiceRequest: React.FC = () => {
               Pending ({stats.pending})
             </button>
 
-            <button
-              type="button"
-              onClick={() => setStatusFilter('in_progress')}
-              className={`px-3.5 py-1.5 rounded-xl transition-all cursor-pointer whitespace-nowrap ${
-                statusFilter === 'in_progress'
-                  ? 'bg-gradient-to-r from-[#10B981] to-[#5850EC] text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              In Progress ({stats.inProgress})
-            </button>
+            {!isContributor && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter('in_progress')}
+                  className={`px-3.5 py-1.5 rounded-xl transition-all cursor-pointer whitespace-nowrap ${
+                    statusFilter === 'in_progress'
+                      ? 'bg-gradient-to-r from-[#10B981] to-[#5850EC] text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  In Progress ({stats.inProgress})
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter('found_discrepancy')}
+                  className={`px-3.5 py-1.5 rounded-xl transition-all cursor-pointer whitespace-nowrap ${
+                    statusFilter === 'found_discrepancy'
+                      ? 'bg-gradient-to-r from-[#10B981] to-[#5850EC] text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Found Discrepency ({stats.discrepancy})
+                </button>
+              </>
+            )}
 
             <button
               type="button"
@@ -629,9 +853,31 @@ const ServiceRequest: React.FC = () => {
             )}
           </div>
 
-          {/* Records Counter */}
-          <div className="text-xs font-bold text-slate-500">
-            Showing <span className="text-slate-900 font-black">{filteredRecords.length}</span> matching requests
+          {/* Records Counter & Pending Bulk Mail Action */}
+          <div className="flex flex-wrap items-center gap-3">
+            {!isContributor && statusFilter === 'pending' && (
+              <button
+                type="button"
+                onClick={() => void handleEmailAllForLoaAndDocs()}
+                disabled={loading || bulkLoaProgress !== null || filteredRecords.length === 0}
+                title="Send LOA & supporting documents email one by one for all filtered pending records"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#031f30] to-[#0680A6] text-white text-xs font-bold hover:brightness-110 hover:shadow-md transition-all shadow-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {bulkLoaProgress !== null ? (
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Mail className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {bulkLoaProgress !== null
+                    ? `Sending ${bulkLoaProgress.current}/${bulkLoaProgress.total}...`
+                    : 'Email All For LOA and Docs'}
+                </span>
+              </button>
+            )}
+            <div className="text-xs font-bold text-slate-500">
+              Showing <span className="text-slate-900 font-black">{filteredRecords.length}</span> matching requests
+            </div>
           </div>
         </div>
       </div>
@@ -644,12 +890,15 @@ const ServiceRequest: React.FC = () => {
               <tr className="bg-slate-100/70 border-b border-slate-200 text-[11px] font-extrabold text-slate-600 uppercase tracking-wider">
                 <th className="py-4 px-5">Candidate Profile</th>
                 <th className="py-4 px-4">Employee Code</th>
+                <th className="py-4 px-4 text-center">Status</th>
+                {statusFilter !== 'all' && (
+                  <th className="py-4 px-5 text-right">Verification Action</th>
+                )}
                 <th className="py-4 px-4">Order Batch</th>
                 <th className="py-4 px-4">Role & Department</th>
                 <th className="py-4 px-4">Service Tenure</th>
                 <th className="py-4 px-4">Verifier Enterprise</th>
-                <th className="py-4 px-4 text-center">Status</th>
-                <th className="py-4 px-5 text-right">Verification Action</th>
+                
               </tr>
             </thead>
 
@@ -657,7 +906,7 @@ const ServiceRequest: React.FC = () => {
               {/* Loading State */}
               {loading && (
                 <tr>
-                  <td colSpan={8} className="text-center py-16 space-y-3">
+                  <td colSpan={statusFilter === 'all' ? 7 : 8} className="text-center py-16 space-y-3">
                     <RefreshCw className="w-8 h-8 text-[#0680A6] animate-spin mx-auto" />
                     <p className="text-sm font-bold text-slate-800">Loading service request records...</p>
                   </td>
@@ -667,7 +916,7 @@ const ServiceRequest: React.FC = () => {
               {/* Empty State */}
               {!loading && !filteredRecords.length && (
                 <tr>
-                  <td colSpan={8} className="text-center py-16 space-y-3">
+                  <td colSpan={statusFilter === 'all' ? 7 : 8} className="text-center py-16 space-y-3">
                     <div className="w-14 h-14 rounded-2xl bg-amber-50 text-amber-500 flex items-center justify-center mx-auto">
                       <AlertTriangle className="w-7 h-7" />
                     </div>
@@ -701,15 +950,20 @@ const ServiceRequest: React.FC = () => {
                     .toUpperCase();
 
                   const statusLower = (rec.Status || '').toLowerCase();
-                  const isVerified = statusLower.includes('verif') || statusLower.includes('complet') || statusLower.includes('approv');
+                  const isVerified = isContributor
+                    ? isContributorCompletedRecord(rec)
+                    : statusLower.includes('verif') || statusLower.includes('complet') || statusLower.includes('approv');
+                  const isDiscrepancy = isFoundDiscrepancyRecord(rec);
                   const isRejected = statusLower === 'rejected';
                   const isInProgress = statusLower.includes('progress') || statusLower.includes('review');
                   // Cast Downloadstatus to string for comparison, in case the backend sometimes returns number
                   const downloadStatusRaw = rec.Downloadstatus;
                   const downloadStatus = typeof downloadStatusRaw === 'undefined' ? '' : String(downloadStatusRaw);
 
-                  // For the "Review & Verify" button: disable and visually mute if Downloadstatus==="1"
-                  const reviewBtnDisabled = downloadStatus === '1';
+                  // For the "Review & Verify" button: disable and visually mute when completed/downloaded
+                  const reviewBtnDisabled = isContributor
+                    ? isContributorCompletedRecord(rec)
+                    : downloadStatus === '1';
                   const reviewBtnOpacity = reviewBtnDisabled ? 'opacity-50 pointer-events-none grayscale' : '';
                   const reviewBtnTitle = reviewBtnDisabled
                     ? 'Download completed: Action disabled'
@@ -717,9 +971,13 @@ const ServiceRequest: React.FC = () => {
                     ? 'View the audit record'
                     : 'Review and verify this request';
 
+                  const rowKey = `${rec.OrderID}_${rec.EmployeeCode}_${idx}`;
+                  const isSendingLoaMail = sendingMailKey === `${rowKey}:loa`;
+                  const isSendingEmpCodeMail = sendingMailKey === `${rowKey}:empCode`;
+
                   return (
                     <tr
-                      key={`${rec.OrderID}_${rec.EmployeeCode}_${idx}`}
+                      key={rowKey}
                       className={`hover:bg-sky-50/40 transition-colors group ${
                         completed ? 'bg-slate-50/50' : 'bg-white'
                       }`}
@@ -759,6 +1017,96 @@ const ServiceRequest: React.FC = () => {
                           {rec.EmployeeCode || '—'}
                         </span>
                       </td>
+
+                       {/* 7. Status Badge */}
+                      <td className="py-4 px-4 text-center">
+                        {isRejected ? (
+                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
+                            <Ban className="w-3.5 h-3.5 text-rose-600" />
+                            Rejected
+                          </span>
+                        ) : isVerified ? (
+                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                            Verified
+                          </span>
+                        ) : isDiscrepancy ? (
+                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+                            <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+                            {rec.Status || 'Found Discrepency'}
+                          </span>
+                        ) : isInProgress ? (
+                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-sky-50 text-sky-700 border border-sky-200">
+                            <RefreshCw className="w-3.5 h-3.5 text-sky-600 animate-spin" />
+                            In Progress
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+                            <Clock className="w-3.5 h-3.5 text-amber-600" />
+                            {statusLower === 'pending' ? 'Pending' : 'Pending Review'}
+                          </span>
+                        )}
+                      </td>
+
+                      {/* 8. Action Button */}
+                      {statusFilter !== 'all' && (
+                        <td className="py-4 px-5 text-right">
+                          {!isContributor && statusFilter === 'pending' ? (
+                            <button
+                              type="button"
+                              onClick={() => void handleMailForLoaDocs(rec, rowKey)}
+                              disabled={isSendingLoaMail || bulkLoaProgress !== null}
+                              title="Send LOA & supporting documents email to client"
+                              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-gradient-to-r from-[#031f30] to-[#0680A6] text-white hover:brightness-110 hover:shadow-md transition-all shadow-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                            >
+                              {isSendingLoaMail ? (
+                                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Mail className="w-3.5 h-3.5" />
+                              )}
+                              <span>{isSendingLoaMail ? 'Sending...' : 'Mail for LOA Docs'}</span>
+                            </button>
+                          ) : (
+                            <div className="inline-flex items-center justify-end gap-2">
+                              {!isContributor && statusFilter === 'in_progress' && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleMailForEmployeeCodeMismatch(rec, rowKey)}
+                                  disabled={isSendingEmpCodeMail}
+                                  title="Send Employee Code mismatch email to client"
+                                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-gradient-to-r from-[#031f30] to-[#0680A6] text-white hover:brightness-110 hover:shadow-md transition-all shadow-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                                >
+                                  {isSendingEmpCodeMail ? (
+                                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                                  ) : (
+                                    <Mail className="w-3.5 h-3.5" />
+                                  )}
+                                  <span>
+                                    {isSendingEmpCodeMail
+                                      ? 'Sending...'
+                                      : 'Mail for Employee Code Mismatch'}
+                                  </span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => handleReviewAndVerify(rec.Contributor, rec.Clientemail, rec.EmployeeCode, rec)}
+                                className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-all shadow-xs ${reviewBtnOpacity} ${
+                                  completed
+                                    ? 'bg-gradient-to-r from-[#10B981] to-[#5850EC]  text-slate-700 border border-slate-200'
+                                    : 'bg-gradient-to-r from-[#10B981] to-[#5850EC]  text-white hover:shadow-md'
+                                }`}
+                                disabled={reviewBtnDisabled}
+                                title={reviewBtnTitle}
+                              >
+                                <ShieldCheck className="w-3.5 h-3.5" />
+                                <span>{completed ? 'View Audit' : 'Review & Verify'}</span>
+                                <ChevronRight className="w-3 h-3 text-slate-400 group-hover:translate-x-0.5 transition-transform" />
+                              </button>
+                            </div>
+                          )}
+                        </td>
+                      )}
 
                       {/* 3. Order ID */}
                       <td className="py-4 px-4">
@@ -801,49 +1149,7 @@ const ServiceRequest: React.FC = () => {
                         </span>
                       </td>
 
-                      {/* 7. Status Badge */}
-                      <td className="py-4 px-4 text-center">
-                        {isRejected ? (
-                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
-                            <Ban className="w-3.5 h-3.5 text-rose-600" />
-                            Rejected
-                          </span>
-                        ) : isVerified ? (
-                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                            Verified
-                          </span>
-                        ) : isInProgress ? (
-                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-sky-50 text-sky-700 border border-sky-200">
-                            <RefreshCw className="w-3.5 h-3.5 text-sky-600 animate-spin" />
-                            In Progress
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
-                            <Clock className="w-3.5 h-3.5 text-amber-600" />
-                            Pending Review
-                          </span>
-                        )}
-                      </td>
-
-                      {/* 8. Action Button */}
-                      <td className="py-4 px-5 text-right">
-                        <button
-                          type="button"
-                          onClick={() => handleReviewAndVerify(rec.Contributor, rec.Clientemail, rec.EmployeeCode, rec)}
-                          className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-all shadow-xs ${reviewBtnOpacity} ${
-                            completed
-                              ? 'bg-gradient-to-r from-[#10B981] to-[#5850EC]  text-slate-700 border border-slate-200'
-                              : 'bg-gradient-to-r from-[#10B981] to-[#5850EC]  text-white hover:shadow-md'
-                          }`}
-                          disabled={reviewBtnDisabled}
-                          title={reviewBtnTitle}
-                        >
-                          <ShieldCheck className="w-3.5 h-3.5" />
-                          <span>{completed ? 'View Audit' : 'Review & Verify'}</span>
-                          <ChevronRight className="w-3 h-3 text-slate-400 group-hover:translate-x-0.5 transition-transform" />
-                        </button>
-                      </td>
+                     
                     </tr>
                   );
                 })}

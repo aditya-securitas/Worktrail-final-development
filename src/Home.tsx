@@ -28,7 +28,7 @@ import {
 import { motion, useInView, animate } from "framer-motion";
 import { useEffect, useState, useRef } from "react";
 import { Link } from "react-router-dom";
-import { API_ENDPOINTS } from "./endpoint";
+import { API_ENDPOINTS,getAPI_HEADER } from "./endpoint";
 import bannerVideo from "./assets/video/banner-video.mp4";
 import logoWhite from "./assets/Img/logo_w.png";
 import logoBlack from "./assets/Img/logo_b.png";
@@ -383,10 +383,7 @@ function Home() {
           API_ENDPOINTS.auth.register,
           postData,
           {
-            headers: {
-              APIKEY: "Securitas@#!1234",
-              "Content-Type": "application/json",
-            },
+            headers: getAPI_HEADER(),
           }
         );
         responseData = response.data;

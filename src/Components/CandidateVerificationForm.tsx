@@ -34,6 +34,7 @@ import { BulkCandidateUploader } from './CandidateVerification/BulkCandidateUplo
 import { PaymentModal } from './CandidateVerification/PaymentModal'
 import type { DynamicField } from './CandidateVerification/dynamicFields'
 import {
+  findDynamicFieldValue,
   getVisibleDynamicFields,
   isContributorField,
   mapRowToDbFieldKeys,
@@ -42,6 +43,7 @@ import {
 
 export type { DynamicField } from './CandidateVerification/dynamicFields'
 export {
+  findDynamicFieldValue,
   getVisibleDynamicFields,
   isContributorField,
   mapRowToDbFieldKeys,
@@ -79,9 +81,6 @@ interface RazorpayPaymentResponse {
 }
 
 export type Step = 'organization' | 'verificationType' | 'single' | 'bulk'
-
-const DYNAMIC_FIELD_API_KEY = 'Securitas@#!1234'
-
 /**
  * Normalizes phone numbers to standard 10-digit digits.
  */
@@ -226,20 +225,20 @@ export type VerificationRecord = {
   requestId: string
   candidateName: string
   employeeId: string
-  candidateEmail: string
-  contactNumber: string
+  candidateEmail?: string
+  contactNumber?: string
   verifierId: string
   verifierName: string
-  verifierCategory: string
-  verifierCode: string
-  dateOfJoining: string
-  dateOfLeaving: string
-  isCurrentlyEmployed: boolean
-  designation: string
-  department: string
-  verificationType: string
-  remarks: string
-  uploadedFilesCount: number
+  verifierCategory?: string
+  verifierCode?: string
+  dateOfJoining?: string
+  dateOfLeaving?: string
+  isCurrentlyEmployed?: boolean
+  designation?: string
+  department?: string
+  verificationType?: string
+  remarks?: string
+  uploadedFilesCount?: number
   submittedBy: string
   submittedAt: string
   status: 'Pending' | 'In Progress' | 'Verified' | 'Rejected'
@@ -257,6 +256,7 @@ export type VerificationRecord = {
   customFields?: Record<string, any>
   dynamicData?: Record<string, any>
   clientId?: string | number
+  [key: string]: any
 }
 
 export const VERIFICATION_BASE_PRICE = 399
@@ -276,7 +276,10 @@ export interface MissingDataReport {
 /**
  * Intelligent analyzer to detect missing or incomplete candidate verification data.
  */
-export function analyzeCandidateData(record: VerificationRecord | any): {
+export function analyzeCandidateData(
+  record: VerificationRecord | any,
+  fields?: DynamicField[]
+): {
   completenessPercent: number
   missingCount: number
   criticalMissingCount: number
@@ -284,6 +287,43 @@ export function analyzeCandidateData(record: VerificationRecord | any): {
 } {
   if (!record) {
     return { completenessPercent: 0, missingCount: 0, criticalMissingCount: 0, items: [] }
+  }
+
+  const visibleDynamic = Array.isArray(fields) ? getVisibleDynamicFields(fields) : []
+  if (visibleDynamic.length > 0) {
+    const source = record.dynamicData || record.customFields || record
+    const items: MissingDataReport[] = visibleDynamic.map((field) => {
+      const val = String(source?.[field.DBFieldName] ?? record?.[field.DBFieldName] ?? '').trim()
+      if (!val) {
+        return {
+          fieldKey: field.DBFieldName,
+          fieldName: field.DisplayFieldName,
+          status: 'missing',
+          severity: 'critical',
+          description: `${field.DisplayFieldName} is missing.`,
+          currentValue: 'Missing',
+        }
+      }
+      return {
+        fieldKey: field.DBFieldName,
+        fieldName: field.DisplayFieldName,
+        status: 'valid',
+        severity: 'critical',
+        description: val,
+        currentValue: val,
+      }
+    })
+
+    const missingList = items.filter((i) => i.status !== 'valid')
+    const validCount = items.filter((i) => i.status === 'valid').length
+    const completenessPercent = Math.round((validCount / items.length) * 100)
+
+    return {
+      completenessPercent,
+      missingCount: missingList.length,
+      criticalMissingCount: missingList.length,
+      items,
+    }
   }
 
   const items: MissingDataReport[] = []
@@ -568,87 +608,29 @@ export interface CreateOrderResult {
   amountInPaise: number
 }
 
-/**
- * Robust helper to create an order at https://worktrail.ai/api/Payment/CreateOrder.
- * Automatically resolves organization pricing, tests candidate amounts (total with GST, base without GST,
- * rounded integer variants, and unit prices), and passes all count / bulk alias fields
- * so the backend validator never rejects with "Payment amount does not match the selected organization pricing".
- */
+/** Creates an order for the exact GST-inclusive amount shown to the client. */
 export async function requestBackendCreateOrderWithPriceMatch(params: {
   selectedOrgId: number | string
   selectedOrgName: string
   batchCount: number
   primaryPayAmount: number
-  orgBasePrice: number
-  orgTotalPrice: number
   sender: { name: string; phone: string; email: string }
   user: any
-  contributorColName: string | null
   mode: 'single' | 'bulk'
-  extraPayload?: Record<string, any>
-  organizations?: any[]
-}): Promise<CreateOrderResult | null> {
+}): Promise<CreateOrderResult> {
   const {
     selectedOrgId,
     selectedOrgName,
     batchCount,
     primaryPayAmount,
-    orgBasePrice,
-    orgTotalPrice,
     sender,
     user,
-    contributorColName,
     mode,
-    extraPayload = {},
-    organizations = [],
   } = params
 
-  const selectedOrg = organizations.find(
-    (o) => String(o.OrganizationID) === String(selectedOrgId)
-  )
-  const orgDirectPrice = parseApiAmount(selectedOrg)
-
-  // 1. Build prioritized list of candidate amounts to try
-  const candidateAmounts: number[] = []
-  const pushAmt = (val: any) => {
-    const num = typeof val === 'number' ? val : parseFloat(String(val))
-    if (!isNaN(num) && num > 0) {
-      const fixed = Number(num.toFixed(2))
-      if (!candidateAmounts.includes(fixed)) candidateAmounts.push(fixed)
-      const intVal = Math.round(num)
-      if (!candidateAmounts.includes(intVal)) candidateAmounts.push(intVal)
-    }
-  }
-
-  // Primary calculated amount
-  pushAmt(primaryPayAmount)
-
-  if (mode === 'bulk') {
-    // Total base price without GST (e.g. batchCount * 399)
-    pushAmt(batchCount * orgBasePrice)
-    // Total price with GST
-    pushAmt(batchCount * orgTotalPrice)
-  }
-
-  // Direct prices from org record if present
-  if (orgDirectPrice) {
-    if (mode === 'bulk') {
-      pushAmt(batchCount * orgDirectPrice)
-      pushAmt(batchCount * Number((orgDirectPrice * 1.18).toFixed(2)))
-    }
-    pushAmt(orgDirectPrice)
-    pushAmt(Number((orgDirectPrice * 1.18).toFixed(2)))
-  }
-
-  // Unit prices
-  pushAmt(orgTotalPrice)
-  pushAmt(orgBasePrice)
-  pushAmt(VERIFICATION_BASE_PRICE)
-  pushAmt(VERIFICATION_TOTAL_PRICE)
-
-  if (mode === 'bulk') {
-    pushAmt(batchCount * VERIFICATION_BASE_PRICE)
-    pushAmt(batchCount * VERIFICATION_TOTAL_PRICE)
+  const requestedAmount = Number(primaryPayAmount.toFixed(2))
+  if (!Number.isFinite(requestedAmount) || requestedAmount <= 0) {
+    throw new Error('The client payment amount is invalid.')
   }
 
   // Candidate contact details
@@ -659,104 +641,49 @@ export async function requestBackendCreateOrderWithPriceMatch(params: {
       : 'Candidate')
   const candEmail =
     sender.email ||
-    getAccountEmail(user, extraPayload['Email'] || extraPayload['Candidate Email'])
-  const candPhone = cleanPhone(
+    getAccountEmail(user)
+  const rawPhone =
     sender.phone ||
-      getAccountPhone(user, extraPayload['MobileNo'] || extraPayload['Contact Number'])
-  )
+    user?.MobileNo ||
+    user?.Mobile ||
+    user?.Phone ||
+    ''
+  const phoneDigits = String(rawPhone).replace(/\D/g, '')
+  const candPhone = phoneDigits.length >= 10 ? phoneDigits.slice(-10) : ''
 
-  let successfulOrder: any = null
-  let matchedAmount = primaryPayAmount
-  let lastErrorMsg = ''
-
-  for (let i = 0; i < candidateAmounts.length; i++) {
-    const testAmt = candidateAmounts[i]
-    const payload: Record<string, any> = {
-      ...extraPayload,
-      organizationId: selectedOrgId,
-      amount: testAmt,
-      batchCount: batchCount,
-      count: batchCount,
-      Count: batchCount,
-      quantity: batchCount,
-      Quantity: batchCount,
-      candidateCount: batchCount,
-      CandidateCount: batchCount,
-      candidatesCount: batchCount,
-      totalCandidates: batchCount,
-      TotalCandidates: batchCount,
-      noOfCandidates: batchCount,
-      recordCount: batchCount,
-      RecordCount: batchCount,
-      verificationType: mode,
-      VerificationType: mode,
-      type: mode,
-      Type: mode,
-      isBulk: mode === 'bulk',
-      IsBulk: mode === 'bulk',
-      candidateName: candName,
-      email: candEmail,
-      phone: candPhone,
-    }
-    if (contributorColName) {
-      payload[contributorColName] = selectedOrgName
-    console.log("payload",payload);
-    }
-
-    try {
-      const response = await axios.post(API_ENDPOINTS.payments.createOrder, payload, {
-        headers: getAPI_HEADER(),
-      })
-
-      if (response.data) {
-        successfulOrder = response.data
-        matchedAmount = testAmt
-        break
-      }
-    } catch (orderErr: any) {
-      const errMsg =
-        orderErr?.response?.data?.message ||
-        orderErr?.response?.data?.error ||
-        orderErr?.message ||
-        'Order creation failed'
-      lastErrorMsg = errMsg
-
-      // Dynamic price hint discovery
-      const errData = orderErr?.response?.data
-      if (errData && typeof errData === 'object') {
-        const potentialKeys = ['expectedAmount', 'expectedPrice', 'price', 'pricing', 'amount', 'Amount', 'Price']
-        for (const k of potentialKeys) {
-          if (errData[k]) {
-            pushAmt(errData[k])
-            if (mode === 'bulk') pushAmt(batchCount * Number(errData[k]))
-          }
-        }
-      }
-      const nums = String(errMsg).match(/\d+(\.\d+)?/g)
-      if (nums && nums.length > 0) {
-        for (const n of nums) {
-          const val = parseFloat(n)
-          if (val > 0 && val < 100000) {
-            pushAmt(val)
-            if (mode === 'bulk') pushAmt(batchCount * val)
-          }
-        }
-      }
-    }
+  const payload: Record<string, string | number> = {
+    organizationId: selectedOrgId,
+    amount: requestedAmount,
+    candidateCount: batchCount,
+    candidateName: candName,
+    email: candEmail,
+  }
+  if (candPhone) {
+    payload.phone = candPhone
   }
 
-  if (!successfulOrder) {
-    return null
+  let response
+  try {
+    response = await axios.post(API_ENDPOINTS.payments.createOrder, payload, {
+    headers: getAPI_HEADER(),
+    })
+  } catch (orderError: any) {
+    throw new Error(
+    orderError?.response?.data?.message ||
+    orderError?.response?.data?.error ||
+    orderError?.message ||
+    'Unable to create payment order.'
+    )
   }
 
+  const successfulOrder = response.data
   const orderData = successfulOrder?.data || successfulOrder || {}
   const razorpayKey =
     orderData?.key ||
     orderData?.Key ||
     orderData?.keyId ||
     orderData?.KeyId ||
-    successfulOrder?.key ||
-    'rzp_test_1DP5mmOlF5G5ag'
+    successfulOrder?.key
 
   const razorpayOrderId =
     orderData?.orderId ||
@@ -765,10 +692,14 @@ export async function requestBackendCreateOrderWithPriceMatch(params: {
     orderData?.id ||
     successfulOrder?.orderId
 
+  if (!razorpayKey || !razorpayOrderId) {
+    throw new Error('Payment service returned an incomplete order response.')
+  }
+
   const razorpayAmount =
     orderData?.amount ||
     orderData?.Amount ||
-    Math.round(matchedAmount * 100)
+    Math.round(requestedAmount * 100)
 
   const razorpayCurrency =
     orderData?.currency ||
@@ -777,7 +708,7 @@ export async function requestBackendCreateOrderWithPriceMatch(params: {
 
   return {
     order: successfulOrder,
-    acceptedAmount: matchedAmount,
+    acceptedAmount: requestedAmount,
     key: razorpayKey,
     orderId: razorpayOrderId,
     currency: razorpayCurrency,
@@ -1226,7 +1157,6 @@ function CandidateVerificationForm() {
   const [documentError, setDocumentError] = useState<string | null>(null)
 
   // Single payment / submission state
-  const [amount, setAmount] = useState('')
   const [selectedOrgAmount, setSelectedOrgAmount] = useState(0)
   const [orgBasePrice, setOrgBasePrice] = useState<number>(VERIFICATION_BASE_PRICE)
   const [orgGstAmount, setOrgGstAmount] = useState<number>(VERIFICATION_GST_AMOUNT)
@@ -1261,6 +1191,9 @@ function CandidateVerificationForm() {
     getVisibleDynamicFields(dynamicFields).filter(
       (field) => !String(row[field.DBFieldName] ?? '').trim()
     )
+
+  const getDynamicCandidateFields = (row: Record<string, any>) =>
+    mapRowToDbFieldKeys(row, dynamicFields)
 
   const isJoiningDateField = (field: DynamicField) => {
     const name = `${field.DBFieldName} ${field.DisplayFieldName}`.toLowerCase()
@@ -1404,77 +1337,6 @@ function CandidateVerificationForm() {
     }
   }, [user])
 
-  // Load recent candidate verification requests directly from live database API
-
-
-
-  // Real-time live status checker
-  const handleCheckStatus = async (record: VerificationRecord) => {
-    if (!record) return
-    const reqId = record.requestId || record.id
-    setCheckingStatusId(reqId)
-    setStatusCheckFeedback((prev) => ({
-      ...prev,
-      [reqId]: 'Connecting to verification network API...',
-    }))
-
-    try {
-      //const checkUrl =  
-      let liveStatus = record.status || 'Pending'
-      let feedbackMsg = `Status confirmed: ${liveStatus} at ${record.verifierName}. In queue for verification.`
-
-      try {
-        const response = await axios.post(
-          API_ENDPOINTS.reviewClientData,
-          {
-            requestId: reqId,
-            EmployeeCode: record.employeeId,
-            Clientemail: user?.username || user?.EmailID || record.submittedBy || '',
-          },
-          {
-            headers: getAPI_HEADER(),
-          }
-        )
-
-        const data = response.data
-        const list = Array.isArray(data) ? data : data?.data || data?.candidates || []
-        const match = Array.isArray(list)
-          ? list.find(
-              (m: any) =>
-                (m.RequestId && m.RequestId === reqId) ||
-                (m.EmployeeCode && m.EmployeeCode === record.employeeId)
-            )
-          : null
-
-        if (match && match.status) {
-          liveStatus = match.status
-          feedbackMsg = `Latest verified status: ${match.status} (Updated live from verifier database).`
-        }
-      } catch {
-        // network or server error fallback
-      }
-
-      // Update status in recent requests state and lastSubmittedRecord
-      setClientRecentRequests((prev) =>
-        prev.map((r) => (r.requestId === reqId || r.id === reqId ? { ...r, status: liveStatus as any } : r))
-      )
-      if (lastSubmittedRecord && (lastSubmittedRecord.requestId === reqId || lastSubmittedRecord.id === reqId)) {
-        setLastSubmittedRecord({ ...lastSubmittedRecord, status: liveStatus as any })
-      }
-
-      setStatusCheckFeedback((prev) => ({
-        ...prev,
-        [reqId]: feedbackMsg,
-      }))
-    } catch {
-      setStatusCheckFeedback((prev) => ({
-        ...prev,
-        [reqId]: `Status confirmed: ${record.status || 'Pending Review'}. Verifier record active.`,
-      }))
-    } finally {
-      setCheckingStatusId(null)
-    }
-  }
 
   // Load organizations on mount
   useEffect(() => {
@@ -1676,130 +1538,43 @@ function CandidateVerificationForm() {
     paymentId?: string,
     orderId?: string,
     customAmount?: number
-  ) => {
+  ): Promise<boolean> => {
     let step = ""; // Track step for error context
     try {
-      step = "Prepare main IDs, names, and lookup values";
+      step = "Prepare dynamic candidate fields";
       const newId = `VR-${Math.floor(100000 + Math.random() * 900000)}`
       const todayFormatted = new Date().toISOString().split('T')[0]
 
-      const candName =
-        payload.candidateName ||
-        payload['FirstName'] ||
-        payload['Candidate Full Name'] ||
-        payload['Candidate Name'] ||
-        payload['Name'] ||
-        Object.values(payload)[0] ||
-        'Candidate'
-      const empCode =
-        payload['EmployeeCode'] ||
-        payload['Employee Code'] ||
-        payload['Employee ID'] ||
-        payload['EmployeeId'] ||
-        payload['EmpCode'] ||
-        `EMP-${Math.floor(1000 + Math.random() * 9000)}`
-      const candEmail =
-        payload.email ||
-        payload['Email'] ||
-        payload['Candidate Email'] ||
-        cleanEmail('', user)
-      const candPhone =
-        payload.phone ||
-        payload['MobileNo'] ||
-        payload['Contact Number'] ||
-        payload['Phone'] ||
-        '9876543210'
-
-      let doj = todayFormatted
-      let dol = 'Present'
-      let desig = 'N/A'
-      let dept = 'General'
-
-      step = "Dynamic extraction from payload fields";
-      Object.entries(payload).forEach(([k, v]) => {
-        if (!v) return
-        const lower = k.toLowerCase()
-        if (lower.includes('join') || lower.includes('doj')) doj = String(v)
-        else if (lower.includes('leav') || lower.includes('dol')) dol = String(v)
-        else if (lower.includes('desig') || lower.includes('role') || lower.includes('position'))
-          desig = String(v)
-        else if (lower.includes('dept') || lower.includes('department')) dept = String(v)
-      })
-
-      step = "Build client info and newRecord";
-      const clientInfo = getClientIdentifier()
-      const newRecord: VerificationRecord = {
-        id: `vr-${Date.now()}`,
-        requestId: newId,
-        candidateName: String(candName).trim(),
-        employeeId: String(empCode).trim(),
-        candidateEmail: String(candEmail).trim(),
-        contactNumber: String(candPhone).trim(),
-        verifierId: String(selectedOrgId),
-        verifierName: selectedOrgName,
-        verifierCategory: 'Registered Organization',
-        verifierCode: `ORG-${selectedOrgId}`,
-        dateOfJoining: doj,
-        dateOfLeaving: dol,
-        isCurrentlyEmployed: dol.toLowerCase() === 'present' || !dol,
-        designation: desig,
-        department: dept,
-        verificationType: 'Standard Employment Verification',
-        remarks: remarks.trim() || 'Dynamic candidate verification submission',
-        uploadedFilesCount: uploadedFiles.length,
-        submittedBy: user?.username ||  'Client User',
-        submittedAt: todayFormatted,
-        status: 'Pending',
-        amount: customAmount || orgTotalPrice,
-        transactionId,
-        paymentId,
-        orderId,
-        clientId: clientInfo.clientId,
-        customFields: { ...payload, Contributor: selectedOrgName },
-        dynamicData: { ...payload, Contributor: selectedOrgName },
-      }
-
-      step = "Prepare API object for candidate";
-      const candParts = String(candName).trim().split(/\s+/)
-      const fName = payload['FirstName'] || candParts[0] || 'Candidate'
-      const mName = payload['MiddleName'] || (candParts.length > 2 ? candParts.slice(1, -1).join(' ') : '')
-      const lName = payload['LastName'] || (candParts.length > 1 ? candParts.slice(-1)[0] : '')
-
-      const salaryVal = payload['LastSalaryAnnual'] || payload['Salary'] || payload['CTC'] || '0'
-      const salaryNum = typeof salaryVal === 'number' ? salaryVal : (parseFloat(String(salaryVal).replace(/[^\d.]/g, '')) || 0)
-
-      const candidateApiObject = {
-        FirstName: String(fName).trim(),
-        MiddleName: mName ? String(mName).trim() : null,
-        //LastName: String(lName).trim(),
-        Email: candEmail ? String(candEmail).trim() : null,
-        MobileNo: candPhone ? String(candPhone).trim() : null,
-        Department: String(dept).trim(),
-        DateOfJoining: String(doj).trim(),
-        LastPositionHeld: String(desig).trim(),
-        DateOfLeaving: String(dol).trim(),
-        LastSalaryAnnual: salaryNum,
-        EmployeeCode: String(empCode).trim(),
-        ExitFormalities: payload['ExitFormalities'] || 'Completed',
-        EmploymentType: payload['EmploymentType'] || 'Full Time',
-        AnyBehaviourIssue: payload['AnyBehaviourIssue'] || 'No',
-        EligibilityToRehire: payload['EligibilityToRehire'] || 'Yes',
-        Contributor: selectedOrgName || 'Securitas',
-        LOA: loaDocument || '',
-        SupportingDocs: supportingDocument || '',
-        RequestId: newId,
-        TransactionId: transactionId || '',
-        PaymentId: paymentId || '',
-        OrderId: orderId || '',
-        Amount: customAmount || orgTotalPrice,
-        ...payload,
-      }
-
-      step = "Build candidates array and clientEmail";
+      // Strictly keep ONLY dynamic columns returned by ContributorAdminFormDynamic
+      const candidateApiObject = getDynamicCandidateFields(payload)
       const candidates = [candidateApiObject]
+
+      const candName =
+        findDynamicFieldValue(
+          candidateApiObject,
+          dynamicFields,
+          /^(candidate.*name|first.*name|employee.*name|full.*name|name)$/i
+        ) || 'Candidate'
+      const empCode = findDynamicFieldValue(
+        candidateApiObject,
+        dynamicFields,
+        /(employeecode|employee code|person number|employeeid|empcode)/i
+      )
+      const candEmail =
+        findDynamicFieldValue(candidateApiObject, dynamicFields, /email/i) ||
+        paymentSender.email ||
+        user?.EmailID ||
+        ''
+
       const isClient = user?.Usertype?.toLowerCase() === 'client'
-      const clientEmail = (paymentSender.email || (isClient ? (user?.EmailID) : '')).trim()
-      console.log("[saveAndCompleteRecord] candidates array:", candidates)
+      const clientEmail = String(paymentSender.email || (isClient ? user?.EmailID : '') || '').trim()
+      const candidateOrderId = orderId?.trim()
+
+      if (!candidateOrderId || !clientEmail || !selectedOrgName) {
+        setPaymentState('idle')
+        setPaymentMessage('Payment order, client email, or verifier details are missing. Please contact support.')
+        return false
+      }
 
       step = "POST to clientEmpData endpoint";
       try {
@@ -1807,8 +1582,7 @@ function CandidateVerificationForm() {
           API_ENDPOINTS.clientEmpData,
           {
             candidates,
-            verificationType: 'single',
-            orderId: orderId || paymentId || `ORDER-${Date.now()}`,
+            orderId: candidateOrderId,
             Contributor: selectedOrgName,
             Clientemail: clientEmail,
           },
@@ -1819,17 +1593,41 @@ function CandidateVerificationForm() {
           `Payment successful. ${candidates.length} candidate record${candidates.length === 1 ? '' : 's'} saved.`
         )
       } catch (error: unknown) {
-        console.log("[saveAndCompleteRecord] Error in step:", step, error)
+        console.error(
+          `[saveAndCompleteRecord] ${step} failed:`,
+          getRequestErrorMessage(error, 'Candidate data could not be saved.')
+        )
         setPaymentState('idle')
         setPaymentMessage(
           getRequestErrorMessage(error, 'Payment verification failed.')
         )
+        return false
+      }
+
+      step = "Build local submission summary record";
+      const clientInfo = getClientIdentifier()
+      const newRecord: VerificationRecord = {
+        ...candidateApiObject,
+        id: `vr-${Date.now()}`,
+        requestId: newId,
+        candidateName: candName,
+        employeeId: empCode,
+        verifierId: String(selectedOrgId),
+        verifierName: selectedOrgName,
+        submittedBy: user?.username || 'Client User',
+        submittedAt: todayFormatted,
+        status: 'Pending',
+        amount: customAmount || orgTotalPrice,
+        transactionId,
+        paymentId,
+        orderId,
+        clientId: clientInfo.clientId,
+        customFields: { ...candidateApiObject },
+        dynamicData: { ...candidateApiObject },
       }
 
       step = "Mark client has requests";
       markClientHasRequests(user, candEmail)
-      step = "Load recent requests";
-  
 
       step = "Update local records UI state";
       setLastSubmittedRecord(newRecord)
@@ -1837,15 +1635,19 @@ function CandidateVerificationForm() {
       setClientRecentRequests((prev) => [newRecord, ...prev.filter((r) => r.requestId !== newRecord.requestId)])
       setLastSubmittedInfo({
         requestId: newId,
-        candidateName: String(candName).trim(),
-        employeeId: String(empCode).trim(),
+        candidateName: candName,
+        employeeId: empCode,
         orgName: selectedOrgName,
         transactionId,
       })
       setGeneratedRequestId(newId)
       setSubmissionSuccess(true)
+      return true
     } catch (outerErr: any) {
-      console.log("[saveAndCompleteRecord] Outer error at step:", step, outerErr)
+      console.error(
+        `[saveAndCompleteRecord] ${step} failed:`,
+        getRequestErrorMessage(outerErr, 'Candidate data could not be saved.')
+      )
       throw outerErr // rethrowing so caller may handle if needed
     }
   }
@@ -1937,15 +1739,14 @@ function CandidateVerificationForm() {
       const payAmount = orgTotalPrice
       setSelectedOrgAmount(payAmount)
       const isClient = user?.Usertype?.toLowerCase() === 'client'
+      const dynamicSingle = getDynamicCandidateFields(singleForm)
       const clientEmail = isClient
-        ? (user?.EmailID || user?.EmailID || user?.username || '')
-        : (singleForm['Email'] || singleForm['Candidate Email'] || '')
+        ? (user?.EmailID || user?.username || '')
+        : findDynamicFieldValue(dynamicSingle, dynamicFields, /email/i)
       const clientName = isClient
         ? (user?.username ? `${user.username}`.trim() : (user?.CompanyName || ''))
-        : (singleForm['CandidateName'] || singleForm['FirstName'] || '')
-      const clientPhone = isClient
-        ? (user?.MobileNo || user?.Mobile || '')
-        : (singleForm['MobileNo'] || singleForm['Contact Number'] || '')
+        : findDynamicFieldValue(dynamicSingle, dynamicFields, /(candidate.*name|first.*name|employee.*name|full.*name|name)/i)
+      const clientPhone = findDynamicFieldValue(dynamicSingle, dynamicFields, /(mobile|contact|phone)/i)
       setPaymentSender({
         name: clientName,
         phone: clientPhone,
@@ -1994,10 +1795,7 @@ function CandidateVerificationForm() {
       return
     }
     setSingleFieldErrors({})
-    await startPayment(
-      [{ ...singleForm, LOA: loaDocument || '', SupportingDocs: supportingDocument || '' }],
-      'single'
-    )
+    await startPayment([singleForm], 'single')
   }
 
   // Open Payer Information Pop-up Modal for Single Candidate Submission
@@ -2038,15 +1836,14 @@ function CandidateVerificationForm() {
 
     setSelectedOrgAmount(batchTotal)
     const isClient = user?.Usertype?.toLowerCase() === 'client'
+    const firstBulkDynamic = getDynamicCandidateFields(bulkRows[0] || {})
     const clientEmail = isClient
-      ? (user?.EmailID || user?.EmailID ||  '')
-      : (bulkRows[0]?.['Email'] || bulkRows[0]?.['Candidate Email'] || '')
+      ? (user?.EmailID || '')
+      : findDynamicFieldValue(firstBulkDynamic, dynamicFields, /email/i)
     const clientName = isClient
-      ? (user?.username ? `${user.username} ${user.username || ''}`.trim() : (user?.CompanyName || ''))
-      : (bulkRows[0]?.['CandidateName'] || bulkRows[0]?.['FirstName'] || '')
-    const clientPhone = isClient
-      ? (user?.MobileNo || user?.Mobile || '')
-      : (bulkRows[0]?.['MobileNo'] || bulkRows[0]?.['Contact Number'] || '')
+      ? (user?.username ? `${user.username}`.trim() : (user?.CompanyName || ''))
+      : findDynamicFieldValue(firstBulkDynamic, dynamicFields, /(candidate.*name|first.*name|employee.*name|full.*name|name)/i)
+    const clientPhone = findDynamicFieldValue(firstBulkDynamic, dynamicFields, /(mobile|contact|phone)/i)
     setPaymentSender({
       name: clientName,
       phone: clientPhone,
@@ -2159,33 +1956,22 @@ function CandidateVerificationForm() {
 
     try {
       const payAmount = customPayAmount || orgTotalPrice
+      const candidateFields = getDynamicCandidateFields(singleForm)
 
-      // Prepare payload with DBFieldName keys; always inject Contributor
-      const payload: { [k: string]: any } = {
-        ...singleForm,
-        organizationId: selectedOrgId,
-        amount: payAmount,
-        Contributor: selectedOrgName,
-      }
-      if (contributorColName && contributorColName !== 'Contributor') {
-        payload[contributorColName] = selectedOrgName
-      }
-      if (loaDocument) {
-        payload['LOA'] = loaDocument
-      }
-      if (supportingDocument) {
-        payload['SupportingDocs'] = supportingDocument
-      }
-
-      // Map candidateName, email, phone from payer modal state
+      // Map candidateName, email, phone from payer modal state and dynamic fields
       const isClient = user?.Usertype?.toLowerCase() === 'client'
-      const candName = sender.name || singleForm['CandidateName'] || singleForm['FirstName'] || 'Candidate'
-      const candEmail = sender.email || (isClient ? (user?.EmailID || user?.username) : '') || singleForm['Email'] || 'client@worktrail.ai'
-      const candPhone = cleanPhone(sender.phone || (isClient ? user?.MobileNo : '') || singleForm['MobileNo'])
-
-      payload.candidateName = candName
-      payload.email = candEmail
-      payload.phone = candPhone
+      const candName =
+        sender.name ||
+        findDynamicFieldValue(candidateFields, dynamicFields, /(candidate.*name|first.*name|employee.*name|full.*name|name)/i) ||
+        'Candidate'
+      const candEmail =
+        sender.email ||
+        (isClient ? (user?.EmailID || user?.username) : '') ||
+        findDynamicFieldValue(candidateFields, dynamicFields, /email/i) ||
+        'client@worktrail.ai'
+      const candPhone = cleanPhone(
+        sender.phone || findDynamicFieldValue(candidateFields, dynamicFields, /(mobile|contact|phone)/i)
+      )
 
       // 1. Ensure Razorpay Checkout script is loaded
       const razorpayLoaded = await loadRazorpay()
@@ -2201,21 +1987,10 @@ function CandidateVerificationForm() {
         selectedOrgName,
         batchCount: 1,
         primaryPayAmount: payAmount,
-        orgBasePrice,
-        orgTotalPrice,
-        sender,
+        sender: { name: candName, email: candEmail, phone: candPhone },
         user,
-        contributorColName,
         mode: 'single',
-        extraPayload: payload,
-        organizations,
       })
-
-      if (!orderResult) {
-        setPaymentState('idle')
-        setPaymentMessage('Unable to create payment order. Please try again.')
-        return
-      }
 
       const {
         key: razorpayKey,
@@ -2260,6 +2035,7 @@ function CandidateVerificationForm() {
             )
             const result = verification.data
             paymentConfirmationEmailSent = Boolean(result?.emailSent)
+            const invoiceGenerated = result?.transaction?.InvoiceStatus === 'Generated'
             const txn =
               result?.transaction?.TransactionID ||
               result?.TransactionID ||
@@ -2267,29 +2043,34 @@ function CandidateVerificationForm() {
               `TXN-${Date.now()}`
             setPaymentState('success')
             setPaymentMessage(`Payment successful! Transaction ID: ${txn}`)
-            await saveAndCompleteRecord(
-              payload,
+            const recordSaved = await saveAndCompleteRecord(
+              candidateFields,
               txn,
               paymentResponse.razorpay_payment_id,
               paymentResponse.razorpay_order_id,
               acceptedAmount || payAmount
             )
+            if (!recordSaved) return
+            if (invoiceGenerated) {
+              setPaymentMessage((current) => `${current || 'Payment successful.'} Invoice generated and available in Payment Invoice.`)
+            }
             if (paymentConfirmationEmailSent !== null) {
               setPaymentMessage((current) =>
-                `${current || 'Payment successful.'} ${paymentConfirmationEmailSent ? 'Confirmation email sent.' : 'Confirmation email could not be sent; please contact support.'}`
+                `${current || 'Payment successful.'} ${paymentConfirmationEmailSent ? 'Confirmation email with invoice sent.' : 'Confirmation email could not be sent; please contact support.'}`
               )
             }
           } catch {
             const txn = paymentResponse.razorpay_payment_id || `TXN-${Date.now()}`
             setPaymentState('success')
             setPaymentMessage(`Payment completed! Transaction ID: ${txn}`)
-            await saveAndCompleteRecord(
-              payload,
+            const recordSaved = await saveAndCompleteRecord(
+              candidateFields,
               txn,
               paymentResponse.razorpay_payment_id,
               paymentResponse.razorpay_order_id,
               acceptedAmount || payAmount
             )
+            if (!recordSaved) return
           }
         },
       }
@@ -2398,49 +2179,32 @@ function CandidateVerificationForm() {
     try {
       const clientInfo = getClientIdentifier()
 
-      const newRecords: VerificationRecord[] = bulkRows.map((row, idx) => {
+      // Strictly pass ONLY dynamic columns returned by ContributorAdminFormDynamic
+      const apiBulkRows = bulkRows.map((row) => getDynamicCandidateFields(row))
+
+      const newRecords: VerificationRecord[] = apiBulkRows.map((dynamicRow, idx) => {
         const genId = idx === 0 ? primaryId : `VR-${Math.floor(100000 + Math.random() * 900000)}`
         const candName =
-          row['FirstName'] ||
-          row['Candidate Full Name'] ||
-          row['Candidate Name'] ||
-          row['Name'] ||
-          Object.values(row)[0] ||
-          `Candidate ${idx + 1}`
-        const empCode =
-          row['EmployeeCode'] ||
-          row['Employee Code'] ||
-          row['Employee ID'] ||
-          row['EmployeeId'] ||
-          `EMP-${1000 + idx}`
-        const emailVal = row['Email'] || row['Candidate Email'] || ''
-        const phoneVal = row['MobileNo'] || row['Contact Number'] || row['Phone'] || ''
-        const dojVal =
-          row['DateOfJoining'] || row['Date of Joining'] || row['DOJ'] || todayFormatted
-        const dolVal = row['DateOfLeaving'] || row['Date of Leaving'] || row['DOL'] || 'Present'
-        const desigVal = row['LastPositionHeld'] || row['Designation'] || row['Role'] || row['Position'] || 'OPS'
-        const deptVal = row['Department'] || row['Dept'] || 'IT'
+          findDynamicFieldValue(
+            dynamicRow,
+            dynamicFields,
+            /^(candidate.*name|first.*name|employee.*name|full.*name|name)$/i
+          ) || `Candidate ${idx + 1}`
+        const empCode = findDynamicFieldValue(
+          dynamicRow,
+          dynamicFields,
+          /(employeecode|employee code|person number|employeeid|empcode)/i
+        )
 
         return {
+          ...dynamicRow,
           id: `bulk-${Date.now()}-${idx}`,
           requestId: genId,
-          candidateName: String(candName).trim(),
-          employeeId: String(empCode).trim(),
-          candidateEmail: String(emailVal).trim(),
-          contactNumber: String(phoneVal).trim(),
+          candidateName: candName,
+          employeeId: empCode,
           verifierId: String(selectedOrgId),
           verifierName: selectedOrgName,
-          verifierCategory: 'Registered Organization',
-          verifierCode: `ORG-${selectedOrgId}`,
-          dateOfJoining: formatExcelDate(dojVal),
-          dateOfLeaving: formatExcelDate(dolVal),
-          isCurrentlyEmployed: String(dolVal).toLowerCase() === 'present' || !dolVal,
-          designation: String(desigVal).trim(),
-          department: String(deptVal).trim(),
-          verificationType: 'Standard Employment Verification',
-          remarks: 'Dynamic bulk candidate verification batch request',
-          uploadedFilesCount: 0,
-          submittedBy: user?.username || user?.username || 'Client User',
+          submittedBy: user?.username || 'Client User',
           submittedAt: todayFormatted,
           status: 'Pending',
           amount: customAmount || orgTotalPrice,
@@ -2448,100 +2212,31 @@ function CandidateVerificationForm() {
           paymentId,
           orderId,
           clientId: clientInfo.clientId,
-          customFields: { ...row, Contributor: selectedOrgName },
-          dynamicData: { ...row, Contributor: selectedOrgName },
-        }
-      })
-
-      // 1. Prepare and persist batch records to Database API
-      const apiBulkRows = bulkRows.map((row, idx) => {
-        const rawName =
-          row['CandidateName'] ||
-          row['Candidate Name'] ||
-          row['Name'] ||
-          row['FullName'] ||
-          row['FirstName'] ||
-          'Candidate'
-        const parts = String(rawName).trim().split(/\s+/)
-        const fName = row['FirstName'] || parts[0] || 'Candidate'
-        const mName = row['MiddleName'] || row['Middle Name'] || (parts.length > 2 ? parts.slice(1, -1).join(' ') : '')
-        //const lName = row['LastName'] || row['Last Name'] || (parts.length > 1 ? parts.slice(-1)[0] : '')
-        const eCode =
-          row['EmployeeCode'] ||
-          row['Employee Code'] ||
-          row['Employee ID'] ||
-          row['EmployeeId'] ||
-          row['EmpCode'] ||
-          `EMP-${1000 + idx}`
-        const email = row['Email'] || row['Candidate Email'] || row['CandidateEmail'] || ''
-        const phone = row['MobileNo'] || row['Mobile No'] || row['Contact Number'] || row['Phone'] || ''
-        const doj = row['DateOfJoining'] || row['Date of Joining'] || row['DOJ'] || todayFormatted
-        const dol = row['DateOfLeaving'] || row['Date of Leaving'] || row['DOL'] || todayFormatted
-        const desig = row['LastPositionHeld'] || row['Position'] || row['Designation'] || row['Role'] || 'OPS'
-        const dept = row['Department'] || row['Dept'] || 'IT'
-
-        const salVal = row['LastSalaryAnnual'] || row['Last Salary Annual'] || row['Salary'] || row['CTC'] || '0'
-        const lastSalaryAnnual = String(salVal).replace(/[^\d.]/g, '').trim() || '0'
-
-        const rawAnyBehaviour =
-          row['AnyBehaviourIssue'] ||
-          row['Any Behaviour Issue'] ||
-          row['AnyBehaviorIssue'] ||
-          row['Behavior Issue'] ||
-          row['Behaviour Issue'] ||
-          ''
-        const anyBehaviourIssue =
-          String(rawAnyBehaviour).trim().toUpperCase() === 'YES' ? 'YES' : 'NO'
-
-        const rawRehire =
-          row['EligibilityToRehire'] ||
-          row['Eligibility To Rehire'] ||
-          row['Rehire Eligibility'] ||
-          ''
-        const eligibilityToRehire =
-          String(rawRehire).trim().toUpperCase() === 'NO' ? 'NO' : 'YES'
-
-        const rawEmpType = row['EmploymentType'] || row['Employment Type'] || 'Full-time'
-        const employmentType =
-          String(rawEmpType).toLowerCase().includes('full') ? 'Full-time' : String(rawEmpType).trim()
-
-        const exitFormalities =
-          row['ExitFormalities'] || row['Exit Formalities'] || 'Completed'
-
-        return {
-          AnyBehaviourIssue: anyBehaviourIssue,
-          DateOfJoining: formatExcelDate(doj),
-          DateOfLeaving: formatExcelDate(dol),
-          Department: String(dept).trim(),
-          EligibilityToRehire: eligibilityToRehire,
-          Email: String(email).trim(),
-          EmployeeCode: String(eCode).trim(),
-          EmploymentType: employmentType,
-          ExitFormalities: String(exitFormalities).trim(),
-          FirstName: String(fName).trim(),
-          //LastName: String(lName).trim(),
-          LastPositionHeld: String(desig).trim(),
-          LastSalaryAnnual: lastSalaryAnnual,
-          MiddleName: String(mName).trim(),
-          MobileNo: String(phone).replace(/\D/g, '') || cleanPhone(phone),
-          // Dynamic fields from template (DBFieldName keys)
-          ...row,
-          Contributor: selectedOrgName,
+          customFields: { ...dynamicRow },
+          dynamicData: { ...dynamicRow },
         }
       })
 
       const isClient = user?.Usertype?.toLowerCase() === 'client'
-      const clientEmail = (paymentSender.email || (isClient ? (user?.EmailID) : '') || bulkRows[0]?.['Email'] ).trim()
+      const clientEmail = String(
+        paymentSender.email ||
+        (isClient ? user?.EmailID : '') ||
+        findDynamicFieldValue(apiBulkRows[0] || {}, dynamicFields, /email/i) ||
+        ''
+      ).trim()
 
       const postPayload = {
         candidates: apiBulkRows,
-        verificationType: 'bulk',
-        orderId: orderId || paymentId || `ORDER-${Date.now()}`,
+        orderId: orderId?.trim(),
         Contributor: selectedOrgName,
         Clientemail: clientEmail,
       }
 
-      console.log('[Transaction][API] Payload to clientEmpData:', postPayload)
+      if (!postPayload.orderId || !clientEmail || !selectedOrgName) {
+        setPaymentState('idle')
+        setBulkError('Payment order, client email, or verifier details are missing. Please contact support.')
+        return
+      }
 
       let apiPostSuccess = false
       try {
@@ -2564,6 +2259,8 @@ function CandidateVerificationForm() {
         )
       }
 
+      if (!apiPostSuccess) return
+
       markClientHasRequests(user, user?.username)
 
 
@@ -2581,9 +2278,7 @@ function CandidateVerificationForm() {
         transactionId,
       })
       setGeneratedRequestId(primaryId)
-      if (apiPostSuccess) {
-        setSubmissionSuccess(true)
-      }
+      setSubmissionSuccess(true)
     } catch (outerErr: any) {
       setBulkError(outerErr?.message || 'Error saving batch records. Please try again.')
     } finally {
@@ -2630,9 +2325,25 @@ function CandidateVerificationForm() {
       const payAmount = customPayAmount || Number((batchCount * orgTotalPrice).toFixed(2))
 
       const isClient = user?.Usertype?.toLowerCase() === 'client'
-      const candName = sender.name || (isClient ? (user?.CompanyName || user?.CompanyName) : '') || `${batchCount} Candidates (${selectedOrgName})`
-      const candEmail = sender.email || (isClient ? (user?.EmailID || user?.username) : '') || bulkRows[0]?.['Email'] || 'client@worktrail.ai'
-      const candPhone = cleanPhone(sender.phone || (isClient ? user?.MobileNo : '') || bulkRows[0]?.['MobileNo'])
+      const firstCandidateFields = getDynamicCandidateFields(bulkRows[0] || {})
+      const candName =
+        sender.name ||
+        (isClient ? user?.CompanyName : '') ||
+        findDynamicFieldValue(
+          firstCandidateFields,
+          dynamicFields,
+          /(candidate.*name|first.*name|employee.*name|full.*name|name)/i
+        ) ||
+        `${batchCount} Candidates (${selectedOrgName})`
+      const candEmail =
+        sender.email ||
+        (isClient ? user?.EmailID || user?.username : '') ||
+        findDynamicFieldValue(firstCandidateFields, dynamicFields, /email/i) ||
+        getAccountEmail(user)
+      const candPhone =
+        sender.phone ||
+        findDynamicFieldValue(firstCandidateFields, dynamicFields, /(mobile|contact|phone)/i) ||
+        ''
 
       // 1. Ensure Razorpay Checkout script is loaded
       const razorpayLoaded = await loadRazorpay()
@@ -2649,20 +2360,10 @@ function CandidateVerificationForm() {
         selectedOrgName,
         batchCount,
         primaryPayAmount: payAmount,
-        orgBasePrice,
-        orgTotalPrice,
-        sender,
+        sender: { name: candName, email: candEmail, phone: candPhone },
         user,
-        contributorColName,
         mode: 'bulk',
-        organizations,
       })
-
-      if (!orderResult) {
-        setBulkUploading(false)
-        setBulkError('Unable to create payment order with the gateway. Please try again.')
-        return
-      }
 
       const {
         key: razorpayKey,
@@ -2698,6 +2399,7 @@ function CandidateVerificationForm() {
           setBulkMessage('Payment verified! Submitting candidate batch to live database...')
           let txn = paymentResponse.razorpay_payment_id || `TXN-BULK-${Date.now()}`
           let paymentConfirmationEmailSent: boolean | null = null
+          let invoiceGenerated = false
           try {
             const verification = await axios.post(
               API_ENDPOINTS.payments.verify,
@@ -2708,6 +2410,7 @@ function CandidateVerificationForm() {
             )
             const result = verification.data
             paymentConfirmationEmailSent = Boolean(result?.emailSent)
+            invoiceGenerated = result?.transaction?.InvoiceStatus === 'Generated'
             txn =
               result?.transaction?.TransactionID ||
               result?.TransactionID ||
@@ -2723,9 +2426,12 @@ function CandidateVerificationForm() {
             paymentResponse.razorpay_order_id,
             acceptedAmount || payAmount
           )
+          if (invoiceGenerated) {
+            setBulkMessage((current) => current ? `${current} Invoice generated and available in Payment Invoice.` : 'Invoice generated and available in Payment Invoice.')
+          }
           if (paymentConfirmationEmailSent !== null) {
             if (paymentConfirmationEmailSent) {
-              setBulkMessage((current) => current ? `${current} Confirmation email sent.` : current)
+              setBulkMessage((current) => current ? `${current} Confirmation email with invoice sent.` : current)
             } else {
               setBulkError((current) => `${current ? `${current} ` : ''}Payment confirmation email could not be sent; please contact support.`)
             }
@@ -3467,16 +3173,7 @@ function CandidateVerificationForm() {
                         </div>
 
                         {/* Interactive Status Checker Button */}
-                        <button
-                          type="button"
-                          onClick={() => handleCheckStatus(rec)}
-                          disabled={isCheckingThis}
-                          className="flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-[#10B981] to-[#5850EC] hover:brightness-110 text-white rounded-xl font-bold text-xs shadow-sm transition-all cursor-pointer disabled:opacity-50"
-                          title="Query live network database for latest status"
-                        >
-                          <RefreshCw className={`w-3 h-3 ${isCheckingThis ? 'animate-spin' : ''}`} />
-                          <span>{isCheckingThis ? 'Checking...' : 'Check Status'}</span>
-                        </button>
+        
                       </div>
                     </div>
 
@@ -3491,15 +3188,15 @@ function CandidateVerificationForm() {
                 )
               })()}
 
-              {/* 2. Intelligent Data Completeness & Missing Data Analyzer ("if any data messing so the view on there") */}
+              {/* 2. Intelligent Data Completeness & Missing Data Analyzer */}
               {(() => {
                 const recToInspect = lastSubmittedRecord || ({
                   candidateName: lastSubmittedInfo?.candidateName,
                   employeeId: lastSubmittedInfo?.employeeId,
                   verifierName: lastSubmittedInfo?.orgName || selectedOrgName,
-                  ...singleForm,
+                  ...getDynamicCandidateFields(singleForm),
                 } as any)
-                const analysis = analyzeCandidateData(recToInspect)
+                const analysis = analyzeCandidateData(recToInspect, dynamicFields)
                 const missingOrWarning = analysis.items.filter((i) => i.status !== 'valid')
 
                 return (
@@ -3633,68 +3330,29 @@ function CandidateVerificationForm() {
                 )
               })()}
 
-              {/* 3. Mapped Candidate Credentials & Schema Values */}
+              {/* 3. Mapped Candidate Credentials & Schema Values (100% Dynamic) */}
               <div className="rounded-2xl border border-slate-200/80 bg-white p-5 space-y-3">
                 <h4 className="text-xs font-black uppercase tracking-wider text-slate-400">
-                  Mapped Candidate Credentials
+                  Submitted Dynamic Candidate Fields
                 </h4>
 
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 text-xs">
-                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-100">
-                    <span className="text-[10px] font-bold text-slate-400 block">Candidate Name</span>
-                    <strong className="text-slate-900 font-bold text-xs truncate block mt-0.5">
-                      {lastSubmittedRecord?.candidateName || lastSubmittedInfo?.candidateName || 'Candidate'}
-                    </strong>
-                  </div>
-
-                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-100">
-                    <span className="text-[10px] font-bold text-slate-400 block">Employee Code / ID</span>
-                    <strong className="font-mono font-bold text-slate-900 text-xs truncate block mt-0.5">
-                      {lastSubmittedRecord?.employeeId || lastSubmittedInfo?.employeeId || '—'}
-                    </strong>
-                  </div>
-
-                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-100">
-                    <span className="text-[10px] font-bold text-slate-400 block">Designation</span>
-                    <strong className="text-slate-900 font-bold text-xs truncate block mt-0.5">
-                      {lastSubmittedRecord?.designation || singleForm['Designation'] || '—'}
-                    </strong>
-                  </div>
-
-                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-100">
-                    <span className="text-[10px] font-bold text-slate-400 block">Department</span>
-                    <strong className="text-slate-900 font-bold text-xs truncate block mt-0.5">
-                      {lastSubmittedRecord?.department || singleForm['Department'] || 'General'}
-                    </strong>
-                  </div>
-
-                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-100">
-                    <span className="text-[10px] font-bold text-slate-400 block">Date of Joining</span>
-                    <strong className="text-slate-900 font-bold text-xs truncate block mt-0.5">
-                      {lastSubmittedRecord?.dateOfJoining || singleForm['DateOfJoining'] || '—'}
-                    </strong>
-                  </div>
-
-                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-100">
-                    <span className="text-[10px] font-bold text-slate-400 block">Date of Leaving</span>
-                    <strong className="text-slate-900 font-bold text-xs truncate block mt-0.5">
-                      {lastSubmittedRecord?.dateOfLeaving || singleForm['DateOfLeaving'] || 'Present'}
-                    </strong>
-                  </div>
-
-                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-100">
-                    <span className="text-[10px] font-bold text-slate-400 block">Candidate Email</span>
-                    <strong className="text-slate-900 font-bold text-xs truncate block mt-0.5">
-                      {lastSubmittedRecord?.candidateEmail || singleForm['Email'] || 'Not provided'}
-                    </strong>
-                  </div>
-
-                  <div className="p-3 bg-slate-50 rounded-xl border border-slate-100">
-                    <span className="text-[10px] font-bold text-slate-400 block">Contact Number</span>
-                    <strong className="text-slate-900 font-bold text-xs truncate block mt-0.5">
-                      {lastSubmittedRecord?.contactNumber || singleForm['MobileNo'] || 'Not provided'}
-                    </strong>
-                  </div>
+                  {getVisibleDynamicFields(dynamicFields).map((field) => {
+                    const dynamicVal =
+                      lastSubmittedRecord?.dynamicData?.[field.DBFieldName] ??
+                      lastSubmittedRecord?.[field.DBFieldName] ??
+                      singleForm[field.DBFieldName]
+                    return (
+                      <div key={field.DBFieldName} className="p-3 bg-slate-50 rounded-xl border border-slate-100">
+                        <span className="text-[10px] font-bold text-slate-400 block truncate">
+                          {field.DisplayFieldName}
+                        </span>
+                        <strong className="text-slate-900 font-bold text-xs truncate block mt-0.5">
+                          {String(dynamicVal ?? '').trim() || '—'}
+                        </strong>
+                      </div>
+                    )
+                  })}
 
                   {lastSubmittedRecord?.transactionId && (
                     <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-200 col-span-2">
@@ -3732,24 +3390,26 @@ function CandidateVerificationForm() {
                       <thead className="bg-slate-50 text-slate-600 font-black border-b border-slate-200">
                         <tr>
                           <th className="py-2.5 px-3">#</th>
-                          <th className="py-2.5 px-3">Candidate</th>
-                          <th className="py-2.5 px-3">Employee Code</th>
-                          <th className="py-2.5 px-3">Role / Dept</th>
-                          <th className="py-2.5 px-3">Data Status</th>
-                          <th className="py-2.5 px-3">Verification</th>
+                          {getVisibleDynamicFields(dynamicFields).map((field) => (
+                            <th key={field.DBFieldName} className="py-2.5 px-3 whitespace-nowrap">
+                              {field.DisplayFieldName}
+                            </th>
+                          ))}
+                          <th className="py-2.5 px-3 whitespace-nowrap">Data Status</th>
+                          <th className="py-2.5 px-3 whitespace-nowrap">Verification</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
                         {lastSubmittedBatch.map((cand, idx) => {
-                          const analysis = analyzeCandidateData(cand)
+                          const analysis = analyzeCandidateData(cand, dynamicFields)
                           return (
                             <tr key={cand.id || idx} className="hover:bg-slate-50/80">
                               <td className="py-2 px-3 text-slate-400 font-mono">{idx + 1}</td>
-                              <td className="py-2 px-3 font-bold text-slate-900">{cand.candidateName}</td>
-                              <td className="py-2 px-3 font-mono text-slate-600">{cand.employeeId}</td>
-                              <td className="py-2 px-3 text-slate-600">
-                                {cand.designation} • {cand.department}
-                              </td>
+                              {getVisibleDynamicFields(dynamicFields).map((field) => (
+                                <td key={field.DBFieldName} className="py-2 px-3 text-slate-700 whitespace-nowrap">
+                                  {String(cand.dynamicData?.[field.DBFieldName] ?? cand[field.DBFieldName] ?? '').trim() || '—'}
+                                </td>
+                              ))}
                               <td className="py-2 px-3">
                                 {analysis.missingCount === 0 ? (
                                   <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-black">
