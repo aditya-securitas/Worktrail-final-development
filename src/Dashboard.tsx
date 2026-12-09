@@ -11,7 +11,7 @@ import UserMaster from './Components/Usermaster'
 import Recyclebin from './Components/Recyclebin'
 import OtherServices from './Components/OtherServices'
 import Invoice from './Components/Invoice'
-import PaymentInvoice from './Components/PaymentInvoice'
+import AcknowledgementSlip from './Components/PaymentInvoice'
 import ClientRequest from './Components/ClientRequest'
 import RecentAppealsTable from './Components/RecentAppealsTable'
 import ConAdminUsermaster from './ContributorAdmin/ConAdminUsermaster'
@@ -39,6 +39,8 @@ import ContributorDashboard from './ContributorDashboard'
 import ClientDashboard from './ClientDashboard'
 import AdminDashboard from './Components/AdminDashboard'
 import ManagementDashboard from './Components/ManagementDashboard'
+import AllTransactions from './Components/AllTransactions'
+import ClientProfile from './Components/ClientProfile'
 import Facilitatororgmap from './Components/Facilitatororgmap'
 import MasterManage from './Components/MasterManage'
 import InternalCandidateVerification from './Components/InternalCandidateVerification'
@@ -65,13 +67,17 @@ function MenuComponent({ item }: { item: MenuRoute | undefined }) {
   if (item.components === 'Recyclebin.tsx') return <Recyclebin />
   if (item.components === 'OtherServices.tsx') return <OtherServices />
   if (item.components === 'Invoice.tsx') return <Invoice />
-  if (item.components === 'PaymentInvoice.tsx') return <PaymentInvoice />
+  if (item.components === 'PaymentInvoice.tsx' || item.components === 'AcknowledgementSlip.tsx') {
+    return <AcknowledgementSlip />
+  }
   if (item.components === 'ConAdminUsermaster.tsx') return <ConAdminUsermaster />
   if (item.components === 'ContributorServicerequest.tsx') return <ServiceRequest />
   if (item.components === 'ContributorDashboard.tsx') return <ContributorDashboard />
   if (item.components === 'ClientDashboard.tsx') return <ClientDashboard />
   if (item.components === 'AdminDashboard.tsx') return <AdminDashboard />
   if (item.components === 'ManagementDashboard.tsx') return <ManagementDashboard />
+  if (item.components === 'AllTransactions.tsx') return <AllTransactions />
+  if (item.components === 'ClientProfile.tsx') return <ClientProfile />
   if (item.components === 'Facilitatororgmap.tsx') return <Facilitatororgmap />
   if (item.components === 'MasterManage.tsx') return <MasterManage />
   if (item.components === 'InternalCandidateVerification.tsx') return <InternalCandidateVerification />

@@ -8,6 +8,7 @@
   import ForgotPassword from './ForgotPassword'
   import ProtectedRoute, { GuestOnlyRoute } from './ProtectedRoute'
   import SessionTimeoutModal from './Components/SessionTimeoutModal'
+  import ProfileCompletionPromptModal from './Components/ProfileCompletionPromptModal'
   import Register from './Register'
   import bgVideo from './assets/video/this_is_good_change_one_thing.mp4'
   import PrivacyPolicy from './PrivacyPolicy'
@@ -100,6 +101,7 @@
         <AuthProvider>
           <ScrollToTop />
           <SessionTimeoutModal />
+          <ProfileCompletionPromptModal />
           <Routes>
             <Route path="/" element={<Home />} />
             <Route path="/privacy-policy" element={<PrivacyPolicy />} />

@@ -31,15 +31,18 @@ import {
   XAxis,
   YAxis
 } from 'recharts'
+import * as XLSX from 'xlsx'
 import { axios, API_ENDPOINTS, getAPI_HEADER } from '../endpoint'
 
-type PaymentStatus = 'All' | 'Paid' | 'Created' | 'Failed'
+type FilterPaymentStatus = 'Paid' | 'Created' | 'Failed'
+const PAYMENT_STATUS_OPTIONS: readonly FilterPaymentStatus[] = ['Paid', 'Created', 'Failed']
 
 type PaymentTransaction = {
   TransactionID: number
   CandidateName: string
   Email: string | null
   CompanyName: string | null
+  GSTNumber?: string | null
   OrganizationName: string
   Amount: number
   Currency: string
@@ -160,6 +163,28 @@ function formatDate(value: string | null) {
     : new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeStyle: 'short' }).format(date)
 }
 
+function getSelectedTenureLabel(fromDate: string, toDate: string) {
+  const formatShort = (dateStr: string) => {
+    const parsed = new Date(`${dateStr}T00:00:00`)
+    return Number.isNaN(parsed.getTime())
+      ? dateStr
+      : parsed.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+  }
+
+  if (fromDate && toDate) {
+    const start = new Date(`${fromDate}T00:00:00`)
+    const end = new Date(`${toDate}T00:00:00`)
+    if (!Number.isNaN(start.getTime()) && !Number.isNaN(end.getTime())) {
+      const days = Math.max(1, Math.round((end.getTime() - start.getTime()) / 86400000) + 1)
+      return `${formatShort(fromDate)} to ${formatShort(toDate)} (${days} ${days === 1 ? 'Day' : 'Days'})`
+    }
+    return `${fromDate} to ${toDate}`
+  }
+  if (fromDate) return `From ${formatShort(fromDate)}`
+  if (toDate) return `Up to ${formatShort(toDate)}`
+  return 'All Dates'
+}
+
 function statusStyle(status: string) {
   const normalized = status.toLowerCase()
   if (normalized === 'paid') {
@@ -252,7 +277,7 @@ function ManagementDashboard() {
 
   const [fromDate, setFromDate] = useState(localDateString(defaultFrom))
   const [toDate, setToDate] = useState(today)
-  const [status, setStatus] = useState<PaymentStatus>('All')
+  const [selectedStatuses, setSelectedStatuses] = useState<FilterPaymentStatus[]>([...PAYMENT_STATUS_OPTIONS])
   const [invoiceStatus, setInvoiceStatus] = useState('All')
   const [search, setSearch] = useState('')
   const [companyName, setCompanyName] = useState('')
@@ -262,9 +287,27 @@ function ManagementDashboard() {
   const [page, setPage] = useState(1)
   const [dashboard, setDashboard] = useState<DashboardResponse | null>(null)
   const [loading, setLoading] = useState(true)
+  const [exporting, setExporting] = useState(false)
   const [error, setError] = useState('')
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null)
   const requestId = useRef(0)
+
+  const buildFilterPayload = useCallback(
+    (targetPage: number, targetPageSize: number) => ({
+      fromDate: fromDate || null,
+      toDate: toDate || null,
+      statuses: selectedStatuses,
+      invoiceStatus,
+      search,
+      companyName: companyName || null,
+      organizationId: organizationId || null,
+      minAmount: minAmount || null,
+      maxAmount: maxAmount || null,
+      page: targetPage,
+      pageSize: targetPageSize
+    }),
+    [fromDate, toDate, selectedStatuses, invoiceStatus, search, companyName, organizationId, minAmount, maxAmount]
+  )
 
   const loadDashboard = useCallback(async () => {
     const currentRequestId = ++requestId.current
@@ -273,19 +316,7 @@ function ManagementDashboard() {
     try {
       const response = await axios.post(
         API_ENDPOINTS.managementPaymentDashboard,
-        {
-          fromDate: fromDate || null,
-          toDate: toDate || null,
-          status,
-          invoiceStatus,
-          search,
-          companyName: companyName || null,
-          organizationId: organizationId || null,
-          minAmount: minAmount || null,
-          maxAmount: maxAmount || null,
-          page,
-          pageSize: PAGE_SIZE
-        },
+        buildFilterPayload(page, PAGE_SIZE),
         { headers: getAPI_HEADER() }
       )
       if (currentRequestId !== requestId.current) return
@@ -310,7 +341,132 @@ function ManagementDashboard() {
     } finally {
       if (currentRequestId === requestId.current) setLoading(false)
     }
-  }, [fromDate, toDate, status, invoiceStatus, search, companyName, organizationId, minAmount, maxAmount, page])
+  }, [buildFilterPayload, page])
+
+  const handleExportToExcel = async () => {
+    if (exporting || !selectedStatuses.length) return
+    setExporting(true)
+    setError('')
+    try {
+      const exportPageSize = 100
+      const firstResponse = await axios.post(
+        API_ENDPOINTS.managementPaymentDashboard,
+        buildFilterPayload(1, exportPageSize),
+        { headers: getAPI_HEADER() }
+      )
+      const firstPayload: DashboardResponse | undefined = firstResponse.data
+      if (!firstPayload || !Array.isArray(firstPayload.data)) {
+        throw new Error('Unable to fetch ledger data for export.')
+      }
+
+      const allTransactions: PaymentTransaction[] = [...firstPayload.data]
+      const totalExportPages = Math.max(1, Number(firstPayload.pagination?.totalPages || 1))
+
+      for (let nextPage = 2; nextPage <= totalExportPages; nextPage += 1) {
+        const nextResponse = await axios.post(
+          API_ENDPOINTS.managementPaymentDashboard,
+          buildFilterPayload(nextPage, exportPageSize),
+          { headers: getAPI_HEADER() }
+        )
+        const nextRows: PaymentTransaction[] = Array.isArray(nextResponse.data?.data)
+          ? nextResponse.data.data
+          : []
+        allTransactions.push(...nextRows)
+      }
+
+      const tenureLabel = getSelectedTenureLabel(fromDate, toDate)
+      const statusLabel = selectedStatuses.join(', ')
+      const exportSummary = firstPayload.summary || dashboard?.summary
+
+      const sheetRows: (string | number)[][] = [
+        ['Worktrail Payment Transaction Ledger'],
+        ['Selected Tenure', tenureLabel, 'Status Filter', statusLabel],
+        ['From Date', fromDate || 'All', 'To Date', toDate || 'All', 'Total Matching Records', allTransactions.length],
+        [
+          'Paid Amount Total',
+          Number(exportSummary?.paidAmount ?? 0),
+          'GST Amount Total',
+          Number(exportSummary?.gstAmount ?? 0),
+          'Actual Amount Total',
+          Number(exportSummary?.actualAmount ?? 0)
+        ],
+        [],
+        [
+          'Transaction ID',
+          'Candidate Name',
+          'Email',
+          'Company',
+          'GST Number',
+          'Organization',
+          'Selected Tenure',
+          'Paid Amount',
+          'Currency',
+          'GST Percent (%)',
+          'GST Amount',
+          'Actual Amount',
+          'Status',
+          'Order ID',
+          'Payment ID',
+          'Created At',
+          'Paid At'
+        ],
+        ...allTransactions.map((row) => [
+          row.TransactionID,
+          row.CandidateName || '—',
+          row.Email || '—',
+          row.CompanyName || '—',
+          row.GSTNumber || '—',
+          row.OrganizationName || 'Unassigned',
+          tenureLabel,
+          Number(row.Amount ?? 0),
+          row.Currency || 'INR',
+          Number(row.GSTPercent ?? 0),
+          Number(row.GstAmount ?? 0),
+          Number(row.ActualAmount ?? 0),
+          row.Status || '—',
+          row.RazorpayOrderID || '—',
+          row.RazorpayPaymentID || '—',
+          formatDate(row.CreatedAt),
+          formatDate(row.PaidAt)
+        ])
+      ]
+
+      const worksheet = XLSX.utils.aoa_to_sheet(sheetRows)
+      worksheet['!cols'] = [
+        { wch: 16 },
+        { wch: 24 },
+        { wch: 28 },
+        { wch: 22 },
+        { wch: 20 },
+        { wch: 24 },
+        { wch: 32 },
+        { wch: 14 },
+        { wch: 10 },
+        { wch: 15 },
+        { wch: 14 },
+        { wch: 14 },
+        { wch: 12 },
+        { wch: 24 },
+        { wch: 24 },
+        { wch: 22 },
+        { wch: 22 }
+      ]
+
+      const workbook = XLSX.utils.book_new()
+      XLSX.utils.book_append_sheet(workbook, worksheet, 'Transaction_Ledger')
+      const safeFrom = fromDate || 'all'
+      const safeTo = toDate || 'all'
+      XLSX.writeFile(workbook, `payment-ledger-${safeFrom}-to-${safeTo}.xlsx`)
+    } catch (exportError: any) {
+      setError(
+        exportError?.response?.data?.message ||
+        exportError?.message ||
+        'Unable to export ledger to Excel.'
+      )
+    } finally {
+      setExporting(false)
+    }
+  }
 
   useEffect(() => {
     void loadDashboard()
@@ -594,22 +750,39 @@ function ManagementDashboard() {
               ))}
             </select>
           </label>
-          <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-            Payment status
-            <select
-              value={status}
-              onChange={(event) => {
-                setStatus(event.target.value as PaymentStatus)
-                setPage(1)
-              }}
-              className="mt-1.5 h-11 w-full rounded-xl border border-slate-200/90 bg-slate-50/80 px-3 text-sm font-medium normal-case tracking-normal text-slate-800 shadow-inner outline-none transition focus:border-teal-600 focus:bg-white focus:ring-3 focus:ring-teal-600/10"
-            >
-              <option value="All">All statuses</option>
-              <option value="Paid">Paid</option>
-              <option value="Created">Pending</option>
-              <option value="Failed">Failed</option>
-            </select>
-          </label>
+          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+            <span>Payment status</span>
+            <div className="mt-1.5 flex min-h-11 flex-wrap items-center gap-2 rounded-xl border border-slate-200/90 bg-slate-50/80 px-3 py-1.5 shadow-inner">
+              {PAYMENT_STATUS_OPTIONS.map((statusOption) => {
+                const checked = selectedStatuses.includes(statusOption)
+                return (
+                  <label
+                    key={statusOption}
+                    className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold normal-case tracking-normal transition ${
+                      checked
+                        ? 'bg-white text-slate-900 shadow-2xs ring-1 ring-teal-500/40'
+                        : 'text-slate-500 hover:text-slate-700'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => {
+                        setSelectedStatuses((prev) =>
+                          prev.includes(statusOption)
+                            ? prev.filter((item) => item !== statusOption)
+                            : [...prev, statusOption]
+                        )
+                        setPage(1)
+                      }}
+                      className="h-3.5 w-3.5 cursor-pointer rounded border-slate-300 text-teal-600 accent-teal-600 focus:ring-teal-500"
+                    />
+                    <span>{statusOption}</span>
+                  </label>
+                )
+              })}
+            </div>
+          </div>
           <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
             Invoice status
             <select
@@ -662,7 +835,7 @@ function ManagementDashboard() {
               onClick={() => {
                 setFromDate('')
                 setToDate('')
-                setStatus('All')
+                setSelectedStatuses([...PAYMENT_STATUS_OPTIONS])
                 setInvoiceStatus('All')
                 setSearch('')
                 setCompanyName('')
@@ -679,26 +852,16 @@ function ManagementDashboard() {
           <div className="flex items-end">
             <button
               type="button"
-              onClick={() => {
-                const csvRows = dashboard?.data || []
-                const header = ['Transaction ID', 'Candidate', 'Email', 'Company', 'Organization', 'Paid Amount', 'Currency', 'GST Percent', 'GST Amount', 'Actual Amount', 'Status', 'Order ID', 'Payment ID', 'Created At', 'Paid At']
-                const escapeCsv = (value: string | number | null) => `"${String(value ?? '').replace(/"/g, '""')}"`
-                const csv = [header, ...csvRows.map((row) => [
-                  row.TransactionID, row.CandidateName, row.Email, row.CompanyName, row.OrganizationName, row.Amount,
-                  row.Currency, row.GSTPercent, row.GstAmount, row.ActualAmount, row.Status,
-                  row.RazorpayOrderID, row.RazorpayPaymentID, row.CreatedAt, row.PaidAt
-                ])].map((row) => row.map(escapeCsv).join(',')).join('\r\n')
-                const link = document.createElement('a')
-                link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
-                link.download = `payment-transactions-page-${page}.csv`
-                link.click()
-                URL.revokeObjectURL(link.href)
-              }}
-              disabled={!dashboard?.data.length}
+              onClick={() => void handleExportToExcel()}
+              disabled={exporting || !selectedStatuses.length || !(pagination?.totalRecords ?? 0)}
               className="inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#064e5b] to-[#0d9488] px-4 text-xs font-bold text-white shadow-md shadow-teal-900/15 transition hover:brightness-110 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
             >
-              <ArrowDownToLine className="h-4 w-4" />
-              Export page
+              {exporting ? (
+                <RefreshCw className="h-4 w-4 animate-spin" />
+              ) : (
+                <ArrowDownToLine className="h-4 w-4" />
+              )}
+              {exporting ? 'Exporting...' : 'Export to Excel'}
             </button>
           </div>
         </div>

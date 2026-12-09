@@ -17,8 +17,10 @@ import {
   TOKEN_STORAGE_KEY,
   LAST_ACTIVITY_KEY,
   SESSION_EXPIRED_KEY,
+  PROFILE_COMPLETION_PROMPT_KEY,
   parseJwtPayload,
   isInternalClientRole,
+  isClientOrInternalClientRole,
   type AuthUser,
   type LoginResult
 } from './auth-context'
@@ -355,6 +357,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       localStorage.setItem(LAST_ACTIVITY_KEY, String(Date.now()))
       localStorage.removeItem(SESSION_EXPIRED_KEY)
       sessionStorage.removeItem(SESSION_EXPIRED_KEY)
+      if (isClientOrInternalClientRole(data.user.Usertype)) {
+        sessionStorage.setItem(PROFILE_COMPLETION_PROMPT_KEY, '1')
+      } else {
+        sessionStorage.removeItem(PROFILE_COMPLETION_PROMPT_KEY)
+      }
       setRemainingSeconds(Math.ceil(SESSION_TIMEOUT_MS / 1000))
       setIsExpiringSoon(false)
       return { user: data.user, otpRequired: false }
@@ -493,6 +500,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       localStorage.setItem(LAST_ACTIVITY_KEY, String(Date.now()))
       localStorage.removeItem(SESSION_EXPIRED_KEY)
       sessionStorage.removeItem(SESSION_EXPIRED_KEY)
+      if (isClientOrInternalClientRole(verifiedUser.Usertype)) {
+        sessionStorage.setItem(PROFILE_COMPLETION_PROMPT_KEY, '1')
+      } else {
+        sessionStorage.removeItem(PROFILE_COMPLETION_PROMPT_KEY)
+      }
       setRemainingSeconds(Math.ceil(SESSION_TIMEOUT_MS / 1000))
       setIsExpiringSoon(false)
       return verifiedUser
@@ -530,6 +542,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       localStorage.removeItem(LAST_ACTIVITY_KEY)
       localStorage.removeItem('worktrail_client_email')
       localStorage.removeItem('worktrail_temp_user')
+      sessionStorage.removeItem(PROFILE_COMPLETION_PROMPT_KEY)
       if (dueToInactivity) {
         sessionStorage.setItem(SESSION_EXPIRED_KEY, '1')
         localStorage.setItem(SESSION_EXPIRED_KEY, String(Date.now()))

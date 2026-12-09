@@ -16,7 +16,11 @@ import {
   Clock
 } from 'lucide-react'
 import securitasLogo from './assets/Img/logo_b.png'
-import { isInternalClientRole } from './auth-context'
+import {
+  isClientOrInternalClientRole,
+  isInternalClientRole,
+  PROFILE_COMPLETION_PROMPT_KEY,
+} from './auth-context'
 
 type LoginProps = {
   onRegister?: () => void
@@ -64,6 +68,14 @@ function Login({ onRegister }: LoginProps) {
   }, [isOtpStep, resendCountdown])
 
   const handlePostLoginNavigation = (currentUser: any) => {
+    try {
+      if (isClientOrInternalClientRole(currentUser?.Usertype)) {
+        sessionStorage.setItem(PROFILE_COMPLETION_PROMPT_KEY, '1')
+      } else {
+        sessionStorage.removeItem(PROFILE_COMPLETION_PROMPT_KEY)
+      }
+    } catch { }
+
     const userType = (currentUser?.Usertype || '').toLowerCase().trim().replace(/[\s_-]+/g, '')
     // Navigate based on usertype
     if (isInternalClientRole(userType)) {

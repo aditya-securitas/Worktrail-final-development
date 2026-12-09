@@ -22,10 +22,14 @@ type PaymentInvoiceRecord = {
   CandidateName: string
   Email: string
   Amount: number
+  SubtotalAmount?: number
+  GSTPercent?: number
+  GstAmount?: number
   Currency: string
   RazorpayOrderID: string
   RazorpayPaymentID: string | null
   InvoiceStatus: 'Generated' | 'Downloaded'
+  PaymentInvoice?: string | null
   Quantity?: number
   PaidAt: string | null
   CreatedAt: string
@@ -51,17 +55,17 @@ const getErrorMessage = async (error: unknown) => {
   if (data instanceof Blob) {
     try {
       const parsed = JSON.parse(await data.text())
-      return parsed?.message || 'Unable to download this invoice.'
+      return parsed?.message || 'Unable to download this acknowledgement slip.'
     } catch {
-      return 'Unable to download this invoice.'
+      return 'Unable to download this acknowledgement slip.'
     }
   }
   return (data as { message?: string } | undefined)?.message ||
     (error as { message?: string })?.message ||
-    'Unable to download this invoice.'
+    'Unable to download this acknowledgement slip.'
 }
 
-export default function PaymentInvoice() {
+export default function AcknowledgementSlip() {
   const { user } = useAuth()
   const role = String(user?.Usertype || '').toLowerCase().replace(/[\s_-]+/g, '')
   const isClient = ['client', 'internalclient', 'internetclient'].includes(role)
@@ -69,6 +73,7 @@ export default function PaymentInvoice() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [downloadingOrderId, setDownloadingOrderId] = useState<string | null>(null)
+  const [downloadingPaymentId, setDownloadingPaymentId] = useState<string | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
 
   const loadInvoices = useCallback(async () => {
@@ -80,7 +85,7 @@ export default function PaymentInvoice() {
       })
       const rows = response.data?.data
       if (!Array.isArray(rows)) {
-        throw new Error('The invoice service returned an invalid response.')
+        throw new Error('The acknowledgement slip service returned an invalid response.')
       }
       setInvoices(rows)
     } catch (loadError) {
@@ -108,6 +113,9 @@ export default function PaymentInvoice() {
           orderId: invoice.RazorpayOrderID,
           razorpayOrderId: invoice.RazorpayOrderID,
           quantity: invoice.Quantity,
+          subtotalAmount: invoice.SubtotalAmount,
+          gstPercent: invoice.GSTPercent,
+          gstAmount: invoice.GstAmount,
         },
         {
           headers: getAPI_HEADER(),
@@ -118,7 +126,7 @@ export default function PaymentInvoice() {
       const objectUrl = URL.createObjectURL(blob)
       const link = document.createElement('a')
       link.href = objectUrl
-      link.download = `Worktrail-Invoice-${invoice.RazorpayOrderID.replace(/[^A-Za-z0-9_-]/g, '_')}.pdf`
+      link.download = `Worktrail-Acknowledgement-Slip-${invoice.RazorpayOrderID.replace(/[^A-Za-z0-9_-]/g, '_')}.pdf`
       document.body.appendChild(link)
       link.click()
       link.remove()
@@ -132,6 +140,55 @@ export default function PaymentInvoice() {
       setError(await getErrorMessage(downloadError))
     } finally {
       setDownloadingOrderId(null)
+    }
+  }
+
+  const downloadUploadedPaymentInvoice = async (invoice: PaymentInvoiceRecord) => {
+    const paymentId = String(invoice.RazorpayPaymentID || '').trim()
+    if (!paymentId) {
+      setError('Razorpay Payment ID is missing for this transaction.')
+      return
+    }
+    setDownloadingPaymentId(paymentId)
+    setError('')
+    try {
+      const response = await axios.post(
+        API_ENDPOINTS.payments.uploadedInvoiceBase64,
+        { razorpayPaymentId: paymentId },
+        { headers: getAPI_HEADER() }
+      )
+      const fileData = response.data?.data
+      if (!fileData?.base64) {
+        throw new Error('Payment invoice PDF data was not returned by the server.')
+      }
+
+      const binaryStr = window.atob(String(fileData.base64))
+      const bytes = new Uint8Array(binaryStr.length)
+      for (let i = 0; i < binaryStr.length; i += 1) {
+        bytes[i] = binaryStr.charCodeAt(i)
+      }
+
+      const blob = new Blob([bytes], { type: fileData.mimeType || 'application/pdf' })
+      const objectUrl = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = objectUrl
+      link.download = fileData.fileName || `${paymentId}.pdf`
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000)
+
+      setInvoices((current) =>
+        current.map((item) =>
+          String(item.RazorpayPaymentID || '').trim() === paymentId
+            ? { ...item, PaymentInvoice: fileData.PaymentInvoice || 'Downloaded' }
+            : item
+        )
+      )
+    } catch (downloadError) {
+      setError(await getErrorMessage(downloadError))
+    } finally {
+      setDownloadingPaymentId(null)
     }
   }
 
@@ -165,7 +222,7 @@ export default function PaymentInvoice() {
         </div>
         <h2 className="text-xl font-bold tracking-tight text-slate-900">Access Restricted</h2>
         <p className="mt-2 text-sm leading-relaxed text-slate-500">
-          Payment invoice history and official receipts are available exclusively to verified client accounts.
+          Acknowledgement slip history and official payment receipts are available exclusively to verified client accounts.
         </p>
       </div>
     )
@@ -182,14 +239,14 @@ export default function PaymentInvoice() {
           <div>
             <div className="flex items-center gap-2">
               <h1 className="text-2xl font-extrabold tracking-tight text-slate-900">
-                Payment Invoices
+                Acknowledgement Slips
               </h1>
               <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 border border-emerald-200">
                 <ShieldCheck className="h-3.5 w-3.5" /> Client Portal
               </span>
             </div>
             <p className="text-xs sm:text-sm text-slate-500">
-              Tax invoices & payment receipts for <span className="font-medium text-slate-700">{user?.EmailID}</span>
+              Payment acknowledgement slips & official receipts for <span className="font-medium text-slate-700">{user?.EmailID}</span>
             </p>
           </div>
         </div>
@@ -210,7 +267,7 @@ export default function PaymentInvoice() {
         {/* Metric 1 */}
         <div className="relative overflow-hidden rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs transition hover:shadow-md">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-bold uppercase tracking-wider text-slate-400">Total Invoices</span>
+            <span className="text-xs font-bold uppercase tracking-wider text-slate-400">Total Acknowledgement Slips</span>
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-100 text-slate-600">
               <FileText className="h-4 w-4" />
             </div>
@@ -293,7 +350,7 @@ export default function PaymentInvoice() {
             />
           </div>
           <div className="text-xs font-semibold text-slate-500">
-            Showing {filteredInvoices.length} of {invoices.length} invoice{invoices.length === 1 ? '' : 's'}
+            Showing {filteredInvoices.length} of {invoices.length} acknowledgement slip{invoices.length === 1 ? '' : 's'}
           </div>
         </div>
 
@@ -301,7 +358,7 @@ export default function PaymentInvoice() {
         {loading ? (
           <div className="flex flex-col items-center justify-center gap-3 py-16 text-center">
             <LoaderCircle className="h-8 w-8 animate-spin text-emerald-600" />
-            <p className="text-sm font-semibold text-slate-600">Loading payment invoices…</p>
+            <p className="text-sm font-semibold text-slate-600">Loading acknowledgement slips…</p>
             <p className="text-xs text-slate-400">Fetching verified transaction history</p>
           </div>
         ) : filteredInvoices.length === 0 ? (
@@ -309,11 +366,11 @@ export default function PaymentInvoice() {
             <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-100 text-slate-400">
               <FileText className="h-7 w-7" />
             </div>
-            <h3 className="text-base font-bold text-slate-800">No invoices found</h3>
+            <h3 className="text-base font-bold text-slate-800">No acknowledgement slips found</h3>
             <p className="mt-1 text-xs text-slate-500 max-w-xs mx-auto">
               {searchQuery
                 ? `No results matching "${searchQuery}". Try searching with a different term.`
-                : 'Invoices for successful candidate verification payments will appear here.'}
+                : 'Acknowledgement slips for successful candidate verification payments will appear here.'}
             </p>
           </div>
         ) : (
@@ -325,14 +382,22 @@ export default function PaymentInvoice() {
                   <th className="px-6 py-4">Amount</th>
                   <th className="px-6 py-4">Order Details</th>
                   <th className="px-6 py-4">Date Paid</th>
-                  <th className="px-6 py-4">Status</th>
+                  <th className="px-6 py-4">Acknowledgement Slip</th>
                   <th className="px-6 py-4 text-right">Action</th>
+                  <th className="px-6 py-4 text-right">Payment Invoice</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
                 {filteredInvoices.map((invoice) => {
                   const isDownloading = downloadingOrderId === invoice.RazorpayOrderID
                   const isDownloaded = invoice.InvoiceStatus === 'Downloaded'
+                  const paymentId = String(invoice.RazorpayPaymentID || '').trim()
+                  const paymentInvoiceState = String(invoice.PaymentInvoice || '').trim().toLowerCase()
+                  const isPaymentInvoiceGenerated =
+                    paymentInvoiceState === 'generated' && Boolean(paymentId)
+                  const isPaymentInvoiceDownloaded =
+                    paymentInvoiceState === 'downloaded'
+                  const isDownloadingUploaded = downloadingPaymentId === paymentId
 
                   return (
                     <tr
@@ -361,9 +426,15 @@ export default function PaymentInvoice() {
                         <div className="font-extrabold text-slate-900">
                           {invoice.Currency} {Number(invoice.Amount).toFixed(2)}
                         </div>
-                        <div className="text-[11px] font-medium text-emerald-600 flex items-center gap-1 mt-0.5">
-                          <CheckCircle2 className="h-3 w-3" /> Paid in full
-                        </div>
+                        {Number(invoice.GstAmount ?? 0) > 0 ? (
+                          <div className="text-[11px] font-medium text-slate-500 mt-0.5">
+                            Base: {invoice.Currency} {Number(invoice.SubtotalAmount ?? (Number(invoice.Amount) - Number(invoice.GstAmount))).toFixed(2)} + GST ({Number(invoice.GSTPercent ?? 0)}%): {invoice.Currency} {Number(invoice.GstAmount).toFixed(2)}
+                          </div>
+                        ) : (
+                          <div className="text-[11px] font-medium text-emerald-600 flex items-center gap-1 mt-0.5">
+                            <CheckCircle2 className="h-3 w-3" /> Paid in full
+                          </div>
+                        )}
                       </td>
 
                       {/* Order & Payment ID */}
@@ -396,7 +467,7 @@ export default function PaymentInvoice() {
                         )}
                       </td>
 
-                      {/* Download Action */}
+                      {/* Download Action (Acknowledgement Slip) */}
                       <td className="px-6 py-4 text-right">
                         {isDownloaded ? (
                           <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-400 cursor-default select-none">
@@ -422,6 +493,39 @@ export default function PaymentInvoice() {
                               </>
                             )}
                           </button>
+                        )}
+                      </td>
+
+                      {/* Payment Invoice (Uploaded by Management) */}
+                      <td className="px-6 py-4 text-right">
+                        {isPaymentInvoiceDownloaded ? (
+                          <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1 text-[11px] font-bold text-slate-600 border border-slate-200 cursor-default select-none">
+                            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                            Downloaded
+                          </span>
+                        ) : isPaymentInvoiceGenerated ? (
+                          <button
+                            type="button"
+                            onClick={() => void downloadUploadedPaymentInvoice(invoice)}
+                            disabled={isDownloadingUploaded}
+                            className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-gradient-to-r from-[#031f30] to-[#0680A6] px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:brightness-110 hover:shadow-md active:scale-95 disabled:cursor-wait disabled:opacity-60"
+                          >
+                            {isDownloadingUploaded ? (
+                              <>
+                                <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+                                Downloading…
+                              </>
+                            ) : (
+                              <>
+                                <ArrowDownToLine className="h-3.5 w-3.5" />
+                                Download Payment Invoice
+                              </>
+                            )}
+                          </button>
+                        ) : (
+                          <span className="inline-flex items-center rounded-full bg-slate-100 px-3 py-1 text-[11px] font-semibold text-slate-500 border border-slate-200">
+                            Pending Upload
+                          </span>
                         )}
                       </td>
                     </tr>

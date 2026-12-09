@@ -185,9 +185,9 @@ export class AxiosClient {
   delete = <T = any>(url: string, c?: AxiosRequestConfig) => this.request<T>({ ...c, url, method: 'DELETE' })
   patch = <T = any>(url: string, data?: any, c?: AxiosRequestConfig) => this.request<T>({ ...c, url, data, method: 'PATCH' })
 }
-//export const STAGE_URL = 'https://worktrail.ai/api'
+export const STAGE_URL = 'https://worktrail.ai/api'
 //export const STAGE_URL = 'http://10.80.0.83:3001/api'
-export const STAGE_URL = 'http://localhost:3001/api'
+//export const STAGE_URL = 'http://localhost:3001/api'
 
 export const apiClient = new AxiosClient({
   baseURL: STAGE_URL,
@@ -295,6 +295,7 @@ export const API_ENDPOINTS = {
     transaction: (orderId: string) => `${STAGE_URL}/Payment/Transaction/${encodeURIComponent(orderId)}`,
     invoices: `${STAGE_URL}/Payment/Invoices`,
     downloadInvoice: `${STAGE_URL}/Payment/Invoice/Download`,
+    uploadedInvoiceBase64: `${STAGE_URL}/Payment/UploadedInvoice/Base64`,
   },
   clientEmpData: `${STAGE_URL}/ClientEmpData`,
   clientEmpStatus: `${STAGE_URL}/ClientEmpStatus`,
@@ -326,6 +327,9 @@ export const API_ENDPOINTS = {
   AdminDash:`${STAGE_URL}/AdminDash`,
   PaymentAdminData:`${STAGE_URL}/PaymentAdminData`,
   managementPaymentDashboard: `${STAGE_URL}/Management/PaymentDashboard`,
+  managementAllTransactions: `${STAGE_URL}/Management/Transactions`,
+  managementUploadPaymentInvoice: `${STAGE_URL}/Management/PaymentInvoice/Upload`,
+  managementClientProfiles: `${STAGE_URL}/Management/ClientProfiles`,
   FacilitatorsData:`${STAGE_URL}/FacilitatorsData`,
   FacilitatorStatus:`${STAGE_URL}/FacilitatorStatus`,
   FacilitatorsMapData:`${STAGE_URL}/FacilitatorsMapData`,

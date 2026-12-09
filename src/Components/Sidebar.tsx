@@ -128,7 +128,9 @@ function Sidebar({ state, onClose, userType, menu, isLoading, error }: SidebarPr
     if (comp.includes('recyclebin')) return Trash2
     if (comp.includes('clientrequest') || route.includes('clientrequest')) return ClipboardList
     if (comp.includes('contributor')) return User
-    if (comp.includes('invoice')) return Receipt
+    if (comp.includes('clientprofile')) return UserCheck
+    if (comp.includes('alltransactions')) return ClipboardList
+    if (comp.includes('invoice') || comp.includes('acknowledgementslip')) return Receipt
     if (comp.includes('privacypolicy')) return Lock
     if (comp.includes('termsandconditions')) return FileText
     if (comp.includes('otherservices')) return Globe
@@ -140,6 +142,8 @@ function Sidebar({ state, onClose, userType, menu, isLoading, error }: SidebarPr
     const comp = item.components.toLowerCase()
     const route = item.Route.toLowerCase()
     if (comp.includes('managementdashboard')) return 'Finance Dashboard'
+    if (comp.includes('alltransactions')) return 'All Transactions'
+    if (comp.includes('clientprofile')) return 'Client Profile'
     if (route.includes('createnew')) return 'Create New'
     if (route.includes('candidateverification') || comp.includes('candidateverification')) return 'Candidate Verification'
     if (comp.includes('dashboard')) return 'Dashboard'
@@ -151,8 +155,8 @@ function Sidebar({ state, onClose, userType, menu, isLoading, error }: SidebarPr
     if (comp.includes('recyclebin')) return 'Recycle Bin'
     if (comp.includes('clientrequest') || route.includes('clientrequest')) return 'Client Request'
     if (comp.includes('contributor')) return 'Contributor'
-    if (comp.includes('paymentinvoice')) return 'Payment Invoice'
-    if (comp.includes('invoice')) return isClient ? 'Invoice' : 'Invoices & Reports'
+    if (comp.includes('paymentinvoice') || comp.includes('acknowledgementslip')) return 'Acknowledgement Slip'
+    if (comp.includes('invoice')) return isClient ? 'Acknowledgement Slip' : 'Invoices & Reports'
     if (comp.includes('privacypolicy')) return 'Privacy Policy'
     if (comp.includes('termsandconditions')) return 'Terms & Conditions'
     if (comp.includes('otherservices')) return 'Other Services'

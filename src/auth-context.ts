@@ -38,6 +38,46 @@ export const PROFILE_COMPLETION_FIELDS = [
   'ZIPcode',
 ] as const
 
+export const PROFILE_COMPLETION_PROMPT_KEY = 'worktrail_profile_prompt_pending'
+
+export const PROFILE_FIELD_LABELS: Record<(typeof PROFILE_COMPLETION_FIELDS)[number], string> = {
+  FirstName: 'First Name',
+  LastName: 'Last Name',
+  EmailID: 'Email ID',
+  password: 'Password',
+  CompanyName: 'Company Name',
+  CompanyCode: 'Company Code',
+  GSTNumber: 'GST Number',
+  Address: 'Address',
+  City: 'City',
+  State: 'State',
+  Country: 'Country',
+  ZIPcode: 'ZIP Code',
+}
+
+export function getMissingProfileFields(
+  profile: Record<string, any> | null | undefined,
+): Array<{ key: (typeof PROFILE_COMPLETION_FIELDS)[number]; label: string }> {
+  if (!profile) {
+    return PROFILE_COMPLETION_FIELDS.map((key) => ({ key, label: PROFILE_FIELD_LABELS[key] }))
+  }
+
+  const missing: Array<{ key: (typeof PROFILE_COMPLETION_FIELDS)[number]; label: string }> = []
+  for (const key of PROFILE_COMPLETION_FIELDS) {
+    if (key === 'password') {
+      const hasPwd = profile.hasPassword === true || String(profile.password ?? '').trim().length > 0
+      if (!hasPwd) {
+        missing.push({ key, label: PROFILE_FIELD_LABELS[key] })
+      }
+      continue
+    }
+    if (String(profile[key] ?? '').trim().length === 0) {
+      missing.push({ key, label: PROFILE_FIELD_LABELS[key] })
+    }
+  }
+  return missing
+}
+
 export function getProfileCompletion(profile: Record<string, any> | null | undefined): {
   percentage: number
   completed: number
@@ -64,6 +104,17 @@ export function getProfileCompletion(profile: Record<string, any> | null | undef
     completed,
     total,
   }
+}
+
+export function formatRoleBadge(role: string): string {
+  const norm = role.toLowerCase().trim().replace(/[\s_-]+/g, '')
+  if (norm === 'fascilator' || norm === 'facilitator') return 'Facilitator'
+  if (norm === 'superadmin') return 'Superadmin'
+  if (norm === 'contributoradmin') return 'Contributor Admin'
+  if (norm === 'contributoruser') return 'Contributor User'
+  if (norm === 'internalclient') return 'Internal Client'
+  if (norm === 'internetclient') return 'Internet Client'
+  return role || 'User'
 }
 
 export type MenuRoute = {
@@ -126,6 +177,8 @@ export const SUPERADMIN_MENU: MenuRoute[] = [
 export const MANAGEMENT_MENU: MenuRoute[] = [
   { Sno: 1, Usertype: 'Management', Route: '/AdminDashboard', components: 'AdminDashboard.tsx' },
   { Sno: 2, Usertype: 'Management', Route: '/ManagementDashboard', components: 'ManagementDashboard.tsx' },
+  { Sno: 3, Usertype: 'Management', Route: '/AllTransactions', components: 'AllTransactions.tsx' },
+  { Sno: 4, Usertype: 'Management', Route: '/ClientProfile', components: 'ClientProfile.tsx' },
 ]
 
 // Admin menu
@@ -205,6 +258,8 @@ export const INTERNAL_CLIENT_MENU: MenuRoute[] = [
 // ==========================================
 export const ROLE_ROUTE_PERMISSIONS: Record<string, string[]> = {
   '/ManagementDashboard': ['Management'],
+  '/AllTransactions': ['Management', 'Superadmin'],
+  '/ClientProfile': ['Management', 'Superadmin'],
   '/dashboard': ['Superadmin', 'Admin', 'Fascilator', 'Client', 'InternalClient', 'InternetClient', 'Contributor', 'ContributorAdmin', 'ContributorUser', 'Management'],
   '/AdminDashboard': ['Superadmin', 'Management'],
   '/ContributorDashboard': ['ContributorAdmin', 'ContributorUser', 'Contributor', 'Superadmin'],
@@ -242,6 +297,11 @@ export const normalizeUserRole = (usertype?: string): string => {
 export const isInternalClientRole = (usertype?: string): boolean => {
   const role = normalizeUserRole(usertype)
   return role === 'internalclient' || role === 'internetclient'
+}
+
+export const isClientOrInternalClientRole = (usertype?: string): boolean => {
+  const role = normalizeUserRole(usertype)
+  return role === 'client' || isInternalClientRole(role)
 }
 
 /**
